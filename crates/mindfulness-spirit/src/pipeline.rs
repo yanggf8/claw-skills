@@ -52,16 +52,33 @@ pub fn write_and_review(
     }
 
     let draft = strip_agent_artifacts(&writer.stdout, false);
+    if draft.trim().is_empty() {
+        let reason = "writer agent exited 0 with no draft".to_string();
+        let _ = writeln!(err, "ERROR: {reason}");
+        return Draft::Failed { code: 1, reason };
+    }
     let prompt = crate::prompt::checklist(checklist_template, &draft);
     let mut last: Option<Output> = None;
     for (i, review) in reviewers.iter().enumerate() {
         let checklist = review(&prompt);
-        if checklist.code == 0 {
-            return Draft::Reviewed {
-                body: strip_agent_artifacts(&checklist.stdout, false),
-                validation_summary: "checklist passed".to_string(),
-            };
-        }
+        let checklist = if checklist.code == 0 {
+            let body = strip_agent_artifacts(&checklist.stdout, false);
+            match too_short(&body, &draft) {
+                None => {
+                    return Draft::Reviewed {
+                        body,
+                        validation_summary: "checklist passed".to_string(),
+                    }
+                }
+                Some(why) => Output {
+                    code: 1,
+                    stdout: checklist.stdout,
+                    stderr: why,
+                },
+            }
+        } else {
+            checklist
+        };
         if i + 1 < reviewers.len() {
             let _ = writeln!(
                 err,
@@ -82,6 +99,23 @@ pub fn write_and_review(
         code,
         reason: format!("checklist phase degraded: {reason}"),
     }
+}
+
+/// Exit code 0 is not proof of a review. nullclaw exits 0 with an empty reply
+/// on a refusal and on several of its own config errors, and the checklist's
+/// output *is* the article: a reply far shorter than the draft it was given
+/// is a note about the article, not the article, and must not be published.
+fn too_short(body: &str, draft: &str) -> Option<String> {
+    let (got, given) = (body.trim().chars().count(), draft.trim().chars().count());
+    if got == 0 {
+        return Some("exited 0 with an empty reply".to_string());
+    }
+    if got * 2 < given {
+        return Some(format!(
+            "exited 0 but returned {got} characters for a {given}-character draft"
+        ));
+    }
+    None
 }
 
 pub fn run_agent(prompt: &str) -> Output {

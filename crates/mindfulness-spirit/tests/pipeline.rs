@@ -245,3 +245,45 @@ fn when_every_reviewer_fails_the_run_aborts_with_the_last_failure() {
         Draft::Reviewed { .. } => panic!("an unreviewed draft must never be stored"),
     }
 }
+
+#[test]
+fn an_empty_reply_with_exit_zero_falls_back_instead_of_publishing() {
+    // nullclaw prints a bare newline and exits 0 when Claude refuses.
+    let (draft, [_, r, f], err) = run_split(
+        vec![ok("草稿")],
+        vec![ok("\n")],
+        vec![ok("備援審過的正文。")],
+    );
+    assert_eq!((r.calls(), f.calls()), (1, 1));
+    assert!(err.contains("empty reply"), "{err}");
+    match draft {
+        Draft::Reviewed { body, .. } => assert_eq!(body, "備援審過的正文。"),
+        Draft::Failed { reason, .. } => panic!("expected the fallback's body, got {reason}"),
+    }
+}
+
+#[test]
+fn a_reply_far_shorter_than_the_draft_is_not_an_article() {
+    let draft_text = "正文".repeat(500);
+    let (draft, [_, r, f], _) = run_split(
+        vec![ok(&draft_text)],
+        vec![ok("看起來沒問題。")],
+        vec![ok("好。")],
+    );
+    assert_eq!((r.calls(), f.calls()), (1, 1));
+    match draft {
+        Draft::Failed { code, reason } => {
+            assert_ne!(code, 0);
+            assert!(reason.contains("1000-character draft"), "{reason}");
+        }
+        Draft::Reviewed { body, .. } => panic!("a short note was published: {body}"),
+    }
+}
+
+#[test]
+fn an_empty_draft_never_reaches_the_checklist() {
+    let (draft, [w, r, f], err) = run_split(vec![ok("  \n")], vec![], vec![]);
+    assert_eq!((w.calls(), r.calls(), f.calls()), (1, 0, 0));
+    assert!(matches!(draft, Draft::Failed { code: 1, .. }));
+    assert!(err.contains("no draft"), "{err}");
+}
