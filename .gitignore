@@ -36,3 +36,6 @@ target/
 # inflation-con fed-braking cursor — runtime state written through the install
 # symlink (~/.nullclaw/skills/inflation-con -> this dir), like config.json
 inflation-con/braking-cursor.json
+
+# Playwright MCP session logs and snapshots (local; not committed)
+.playwright-mcp/
