@@ -4,6 +4,7 @@
 //! both callers here branch on it — a stall and a refusal need different
 //! handling, and neither may be mistaken for a draft.
 
+use crate::config::ModelChoice;
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -50,9 +51,24 @@ pub fn binary() -> std::path::PathBuf {
     crate::config::home().join("nullclaw/zig-out/bin/nullclaw")
 }
 
-pub fn run(prompt: &str, timeout: Duration) -> Output {
+/// The `nullclaw agent` argv: the default model, or the one `choice` names.
+pub fn args(prompt: &str, choice: Option<&ModelChoice>) -> Vec<String> {
+    let mut a = vec!["agent".to_string(), "--isolated".to_string()];
+    if let Some(c) = choice {
+        a.extend([
+            "--provider".to_string(),
+            c.provider.clone(),
+            "--model".to_string(),
+            c.model.clone(),
+        ]);
+    }
+    a.extend(["-m".to_string(), prompt.to_string()]);
+    a
+}
+
+pub fn run(prompt: &str, timeout: Duration, choice: Option<&ModelChoice>) -> Output {
     let spawned = Command::new(binary())
-        .args(["agent", "--isolated", "-m", prompt])
+        .args(args(prompt, choice))
         .env("NULLCLAW_AGENT_TIMING_TRACE", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

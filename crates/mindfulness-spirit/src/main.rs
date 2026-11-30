@@ -19,6 +19,7 @@ use claw_core::env::load_env;
 use claw_core::marker::SkillStatus;
 use claw_core::outcome::{finish, Finish};
 
+use mindfulness_spirit::agent;
 use mindfulness_spirit::cli::{self, Command, USAGE};
 use mindfulness_spirit::config::{self, Settings, HISTORY_LIMIT, SKILL_NAME};
 use mindfulness_spirit::material;
@@ -213,14 +214,31 @@ fn write(settings: &Settings, dry_run: bool, out: &mut impl Write, err: &mut imp
         settings.main_image_url.as_deref().unwrap_or("(none)")
     );
     if dry_run {
-        let _ = writeln!(out, "[Dry-run] Skip agent, prepare, update-body, and publish.");
+        let _ = writeln!(
+            out,
+            "[Dry-run] Skip agent, prepare, update-body, and publish."
+        );
         return 0;
     }
 
+    if let Some(r) = &settings.reviewer {
+        let _ = writeln!(
+            out,
+            "Checklist reviewer: {}/{} (fallback: default model)",
+            r.provider, r.model
+        );
+    }
+    let configured = settings.reviewer.as_ref().map(pipeline::run_agent_on);
+    let mut reviewers: Vec<&dyn Fn(&str) -> agent::Output> = Vec::new();
+    if let Some(r) = &configured {
+        reviewers.push(r);
+    }
+    reviewers.push(&pipeline::run_agent);
     let draft = pipeline::write_and_review(
         &writer_prompt,
         &checklist_tmpl,
         &pipeline::run_agent,
+        &reviewers,
         out,
         err,
     );
@@ -320,7 +338,9 @@ fn scratch_dir() -> std::io::Result<PathBuf> {
             Err(e) => return Err(e),
         }
     }
-    Err(std::io::Error::other("could not create a unique work directory"))
+    Err(std::io::Error::other(
+        "could not create a unique work directory",
+    ))
 }
 
 fn jiff_nanos() -> String {

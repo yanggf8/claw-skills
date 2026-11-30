@@ -65,6 +65,7 @@ fn run(replies: Vec<Output>) -> (Draft, Agent, String, String) {
         "WRITER PROMPT",
         "CHECKLIST\n{{WRITER_OUTPUT}}\nEND",
         &|p| agent.call(p),
+        &[&|p| agent.call(p)],
         &mut out,
         &mut err,
     );
@@ -137,7 +138,10 @@ fn harness_tokens_never_reach_the_reviewer() {
         ok("通過"),
     ]);
     let checklist_prompt = agent.prompt(1);
-    assert!(!checklist_prompt.contains("<ncchoices>"), "{checklist_prompt}");
+    assert!(
+        !checklist_prompt.contains("<ncchoices>"),
+        "{checklist_prompt}"
+    );
     assert!(checklist_prompt.contains("好文章"));
 }
 
@@ -167,4 +171,77 @@ fn an_unclosed_protocol_block_is_stripped_too() {
         panic!("expected a reviewed draft");
     };
     assert_eq!(body, "正文。");
+}
+
+// ── a configured reviewer, with the default model behind it ─────────────────
+
+fn run_split(
+    writer: Vec<Output>,
+    primary: Vec<Output>,
+    fallback: Vec<Output>,
+) -> (Draft, [Agent; 3], String) {
+    let agents = [
+        Agent::new(writer),
+        Agent::new(primary),
+        Agent::new(fallback),
+    ];
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let draft = write_and_review(
+        "WRITER PROMPT",
+        "CHECKLIST\n{{WRITER_OUTPUT}}\nEND",
+        &|p| agents[0].call(p),
+        &[&|p| agents[1].call(p), &|p| agents[2].call(p)],
+        &mut out,
+        &mut err,
+    );
+    (draft, agents, String::from_utf8(err).unwrap())
+}
+
+#[test]
+fn the_draft_goes_to_the_writer_and_only_the_checklist_to_the_reviewer() {
+    let (draft, [w, r, f], _) = run_split(vec![ok("草稿")], vec![ok("審過的正文。")], vec![]);
+    assert_eq!((w.calls(), r.calls(), f.calls()), (1, 1, 0));
+    assert_eq!(w.prompt(0), "WRITER PROMPT");
+    assert!(
+        r.prompt(0).starts_with("CHECKLIST\n草稿"),
+        "{}",
+        r.prompt(0)
+    );
+    match draft {
+        Draft::Reviewed { body, .. } => assert_eq!(body, "審過的正文。"),
+        Draft::Failed { reason, .. } => panic!("expected a reviewed body, got {reason}"),
+    }
+}
+
+#[test]
+fn a_failed_reviewer_hands_the_same_checklist_to_the_fallback() {
+    let (draft, [_, r, f], err) = run_split(
+        vec![ok("草稿")],
+        vec![fail(1, "credit balance is too low")],
+        vec![ok("備援審過的正文。")],
+    );
+    assert_eq!((r.calls(), f.calls()), (1, 1));
+    assert_eq!(r.prompt(0), f.prompt(0));
+    assert!(err.contains("credit balance is too low"), "{err}");
+    match draft {
+        Draft::Reviewed { body, .. } => assert_eq!(body, "備援審過的正文。"),
+        Draft::Failed { reason, .. } => panic!("expected the fallback's body, got {reason}"),
+    }
+}
+
+#[test]
+fn when_every_reviewer_fails_the_run_aborts_with_the_last_failure() {
+    let (draft, [_, r, f], _) = run_split(
+        vec![ok("草稿")],
+        vec![fail(1, "first")],
+        vec![fail(TIMEOUT_RC, "")],
+    );
+    assert_eq!((r.calls(), f.calls()), (1, 1));
+    match draft {
+        Draft::Failed { code, reason } => {
+            assert_eq!(code, TIMEOUT_RC);
+            assert!(reason.contains("timed out"), "{reason}");
+        }
+        Draft::Reviewed { .. } => panic!("an unreviewed draft must never be stored"),
+    }
 }

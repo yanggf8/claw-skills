@@ -1,6 +1,7 @@
 //! Draft, review, store, publish.
 
 use crate::agent::{self, Output};
+use crate::config::ModelChoice;
 use claw_core::sanitize::strip_agent_artifacts;
 
 /// The outcome of the two agent passes.
@@ -27,14 +28,21 @@ pub enum Draft {
 /// something the reviewer is asked to reason about; and the checklist's own
 /// output is cleaned again before it is stored. Neither pass collapses blank
 /// lines: this is an article body, where they are paragraph breaks.
+///
+/// `reviewers` are tried in order on the same prompt, and the first that
+/// succeeds supplies the body: a configured reviewer (Claude on the monthly
+/// API credits) first, nullclaw's default model behind it, so a reviewer that
+/// is out of credit or down costs a retry, not the week's article. Only when
+/// every reviewer fails does the run abort as above.
 pub fn write_and_review(
     writer_prompt: &str,
     checklist_template: &str,
-    run: &dyn Fn(&str) -> Output,
+    write: &dyn Fn(&str) -> Output,
+    reviewers: &[&dyn Fn(&str) -> Output],
     out: &mut impl std::io::Write,
     err: &mut impl std::io::Write,
 ) -> Draft {
-    let writer = run(writer_prompt);
+    let writer = write(writer_prompt);
     if writer.code != 0 {
         let _ = write!(out, "{}", writer.stdout);
         let _ = write!(err, "{}", writer.stderr);
@@ -44,22 +52,42 @@ pub fn write_and_review(
     }
 
     let draft = strip_agent_artifacts(&writer.stdout, false);
-    let checklist = run(&crate::prompt::checklist(checklist_template, &draft));
-    if checklist.code != 0 {
-        let reason = checklist.failure_reason();
-        let _ = writeln!(err, "[checklist] degraded: {reason}");
-        return Draft::Failed {
-            code: checklist.code,
-            reason: format!("checklist phase degraded: {reason}"),
-        };
+    let prompt = crate::prompt::checklist(checklist_template, &draft);
+    let mut last: Option<Output> = None;
+    for (i, review) in reviewers.iter().enumerate() {
+        let checklist = review(&prompt);
+        if checklist.code == 0 {
+            return Draft::Reviewed {
+                body: strip_agent_artifacts(&checklist.stdout, false),
+                validation_summary: "checklist passed".to_string(),
+            };
+        }
+        if i + 1 < reviewers.len() {
+            let _ = writeln!(
+                err,
+                "[checklist] reviewer {} failed: {}; trying the next",
+                i + 1,
+                checklist.failure_reason()
+            );
+        }
+        last = Some(checklist);
     }
 
-    Draft::Reviewed {
-        body: strip_agent_artifacts(&checklist.stdout, false),
-        validation_summary: "checklist passed".to_string(),
+    let (code, reason) = match last {
+        Some(c) => (c.code, c.failure_reason()),
+        None => (1, "no reviewer configured".to_string()),
+    };
+    let _ = writeln!(err, "[checklist] degraded: {reason}");
+    Draft::Failed {
+        code,
+        reason: format!("checklist phase degraded: {reason}"),
     }
 }
 
 pub fn run_agent(prompt: &str) -> Output {
-    agent::run(prompt, agent::TIMEOUT)
+    agent::run(prompt, agent::TIMEOUT, None)
+}
+
+pub fn run_agent_on(choice: &ModelChoice) -> impl Fn(&str) -> Output + '_ {
+    move |prompt| agent::run(prompt, agent::TIMEOUT, Some(choice))
 }

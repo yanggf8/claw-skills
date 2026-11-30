@@ -23,6 +23,17 @@ pub struct Settings {
     /// truth rather than two that can disagree.
     pub publish: bool,
     pub main_image_url: Option<String>,
+    /// Who runs the checklist pass, when it is not nullclaw's default model.
+    /// Set by `checklist_provider` + `checklist_model` together; the default
+    /// model stays behind it as the fallback reviewer.
+    pub reviewer: Option<ModelChoice>,
+}
+
+/// A `--provider` / `--model` pair handed to `nullclaw agent`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelChoice {
+    pub provider: String,
+    pub model: String,
 }
 
 pub fn config_path() -> PathBuf {
@@ -65,9 +76,7 @@ pub fn settings_from(config: &serde_json::Value) -> Result<Settings, String> {
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or(
-            "missing skills.mindfulness_spirit.persona_slug in ~/.nullclaw/config.json",
-        )?
+        .ok_or("missing skills.mindfulness_spirit.persona_slug in ~/.nullclaw/config.json")?
         .to_string();
 
     let column_slug = raw
@@ -77,6 +86,27 @@ pub fn settings_from(config: &serde_json::Value) -> Result<Settings, String> {
         .filter(|s| !s.is_empty())
         .unwrap_or(DEFAULT_COLUMN_SLUG)
         .to_string();
+
+    let text = |key: &str| {
+        raw.and_then(|r| r.get(key))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    // Half a pair is a typo, not a request for the default: running the
+    // checklist on a model nobody chose would pass silently.
+    let reviewer = match (text("checklist_provider"), text("checklist_model")) {
+        (Some(provider), Some(model)) => Some(ModelChoice { provider, model }),
+        (None, None) => None,
+        _ => {
+            return Err(
+                "skills.mindfulness_spirit.checklist_provider and checklist_model \
+                        must be set together in ~/.nullclaw/config.json"
+                    .to_string(),
+            )
+        }
+    };
 
     Ok(Settings {
         persona_slug,
@@ -89,5 +119,6 @@ pub fn settings_from(config: &serde_json::Value) -> Result<Settings, String> {
             .and_then(|r| r.get("main_image_url"))
             .and_then(|v| v.as_str())
             .map(str::to_string),
+        reviewer,
     })
 }

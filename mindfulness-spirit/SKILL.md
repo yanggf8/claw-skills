@@ -47,7 +47,9 @@ with `tools/install-skill.sh mindfulness-spirit`, never by hand.
       "persona_slug": "ping-w",
       "column_slug": "machine-and-cushion",
       "publish": true,
-      "main_image_url": "https://example.com/cover.png"
+      "main_image_url": "https://example.com/cover.png",
+      "checklist_provider": "anthropic",
+      "checklist_model": "claude-opus-5-5"
     }
   }
 }
@@ -57,6 +59,14 @@ with `tools/install-skill.sh mindfulness-spirit`, never by hand.
 defaults to the current one; starting the next season is a config edit, not a
 code change. `publish` and `main_image_url` are still read for operator
 visibility, but publish behavior is controlled by the persona-core column row.
+
+`checklist_provider` and `checklist_model` are optional and go together (one
+without the other is a config error). When set, the checklist pass runs on
+that model (`nullclaw agent --provider ... --model ...`) and nullclaw's default
+model stays behind it as the fallback reviewer: a reviewer that fails (out of
+API credit, down, timed out) costs one retry on the default, not the week's
+article. The writer pass always uses nullclaw's default model. `anthropic`
+needs `models.providers.anthropic.api_key` in the same config file.
 
 ## Flow
 

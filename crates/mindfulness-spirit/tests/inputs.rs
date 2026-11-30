@@ -1,6 +1,7 @@
 //! Material gathering, template filling, and config resolution.
 
-use mindfulness_spirit::config::{settings_from, DEFAULT_COLUMN_SLUG};
+use mindfulness_spirit::agent::args;
+use mindfulness_spirit::config::{settings_from, ModelChoice, DEFAULT_COLUMN_SLUG};
 use mindfulness_spirit::material::{
     is_chinese, material_text, parse_feed, prompt_items, quote, search_url, Item, QUERIES,
 };
@@ -73,7 +74,11 @@ fn a_missing_source_falls_back_to_google_news() {
 
 #[test]
 fn an_item_missing_a_title_or_a_link_is_skipped_not_half_used() {
-    let links: Vec<&str> = parse_feed(FEED, 5).iter().map(|i| i.1.clone()).map(|s| Box::leak(s.into_boxed_str()) as &str).collect();
+    let links: Vec<&str> = parse_feed(FEED, 5)
+        .iter()
+        .map(|i| i.1.clone())
+        .map(|s| Box::leak(s.into_boxed_str()) as &str)
+        .collect();
     assert!(!links.contains(&"https://a/4"));
     assert_eq!(links.len(), 3);
 }
@@ -83,7 +88,10 @@ fn the_channel_title_is_not_mistaken_for_an_item() {
     // `./channel/item` is a path, not a search. A title one level up belongs
     // to the feed, not to a story.
     let titles: Vec<String> = parse_feed(FEED, 5).iter().map(|i| i.0.clone()).collect();
-    assert!(!titles.iter().any(|t| t.contains("Channel title")), "{titles:?}");
+    assert!(
+        !titles.iter().any(|t| t.contains("Channel title")),
+        "{titles:?}"
+    );
 }
 
 #[test]
@@ -233,4 +241,67 @@ fn publish_defaults_on_and_the_cover_url_is_optional() {
     .unwrap();
     assert!(s.publish);
     assert_eq!(s.main_image_url, None);
+}
+
+// ── checklist reviewer ───────────────────────────────────────────────────────
+
+#[test]
+fn no_reviewer_is_configured_unless_asked_for() {
+    let s = settings_from(&json!({
+        "skills": {"mindfulness_spirit": {"persona_slug": "ping-w"}}
+    }))
+    .unwrap();
+    assert_eq!(s.reviewer, None);
+}
+
+#[test]
+fn the_reviewer_comes_from_a_provider_and_model_pair() {
+    let s = settings_from(&json!({
+        "skills": {"mindfulness_spirit": {
+            "persona_slug": "ping-w",
+            "checklist_provider": "anthropic",
+            "checklist_model": "claude-opus-5-5"
+        }}
+    }))
+    .unwrap();
+    assert_eq!(
+        s.reviewer,
+        Some(ModelChoice {
+            provider: "anthropic".into(),
+            model: "claude-opus-5-5".into()
+        })
+    );
+}
+
+#[test]
+fn half_a_reviewer_pair_is_an_error_not_the_default() {
+    for half in [
+        json!({"persona_slug": "ping-w", "checklist_provider": "anthropic"}),
+        json!({"persona_slug": "ping-w", "checklist_model": "claude-opus-5-5"}),
+    ] {
+        let e = settings_from(&json!({"skills": {"mindfulness_spirit": half}})).unwrap_err();
+        assert!(e.contains("checklist_provider"), "{e}");
+    }
+}
+
+#[test]
+fn the_agent_argv_names_the_model_only_when_one_is_chosen() {
+    assert_eq!(args("P", None), ["agent", "--isolated", "-m", "P"]);
+    let c = ModelChoice {
+        provider: "anthropic".into(),
+        model: "claude-opus-5-5".into(),
+    };
+    assert_eq!(
+        args("P", Some(&c)),
+        [
+            "agent",
+            "--isolated",
+            "--provider",
+            "anthropic",
+            "--model",
+            "claude-opus-5-5",
+            "-m",
+            "P"
+        ]
+    );
 }
