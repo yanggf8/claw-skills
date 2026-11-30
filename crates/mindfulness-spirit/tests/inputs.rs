@@ -285,6 +285,35 @@ fn half_a_reviewer_pair_is_an_error_not_the_default() {
 }
 
 #[test]
+fn a_reviewer_key_that_is_not_a_string_is_named_in_the_error() {
+    for (bad, key) in [
+        (
+            json!({"persona_slug": "ping-w", "checklist_provider": "anthropic", "checklist_model": 5}),
+            "checklist_model",
+        ),
+        (
+            json!({"persona_slug": "ping-w", "checklist_provider": true, "checklist_model": "m"}),
+            "checklist_provider",
+        ),
+        (
+            json!({"persona_slug": "ping-w", "checklist_provider": ["a"], "checklist_model": {"m": 1}}),
+            "checklist_provider",
+        ),
+    ] {
+        let e = settings_from(&json!({"skills": {"mindfulness_spirit": bad}})).unwrap_err();
+        assert!(e.contains(&format!("{key} must be a string")), "{e}");
+    }
+}
+
+#[test]
+fn a_null_reviewer_pair_reads_as_unset() {
+    let s = settings_from(&json!({"skills": {"mindfulness_spirit":
+        {"persona_slug": "ping-w", "checklist_provider": null, "checklist_model": null}}}))
+    .unwrap();
+    assert!(s.reviewer.is_none());
+}
+
+#[test]
 fn the_agent_argv_names_the_model_only_when_one_is_chosen() {
     assert_eq!(args("P", None), ["agent", "--isolated", "-m", "P"]);
     let c = ModelChoice {

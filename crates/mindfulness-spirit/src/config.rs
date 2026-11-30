@@ -87,16 +87,24 @@ pub fn settings_from(config: &serde_json::Value) -> Result<Settings, String> {
         .unwrap_or(DEFAULT_COLUMN_SLUG)
         .to_string();
 
-    let text = |key: &str| {
-        raw.and_then(|r| r.get(key))
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
+    // Absent, null or blank reads as unset; any other non-string is a typo
+    // and says so by name, rather than passing for unset.
+    let text = |key: &str| -> Result<Option<String>, String> {
+        match raw.and_then(|r| r.get(key)) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(serde_json::Value::String(s)) => {
+                let s = s.trim();
+                Ok((!s.is_empty()).then(|| s.to_string()))
+            }
+            Some(other) => Err(format!(
+                "skills.mindfulness_spirit.{key} must be a string in \
+                 ~/.nullclaw/config.json, not {other}"
+            )),
+        }
     };
     // Half a pair is a typo, not a request for the default: running the
     // checklist on a model nobody chose would pass silently.
-    let reviewer = match (text("checklist_provider"), text("checklist_model")) {
+    let reviewer = match (text("checklist_provider")?, text("checklist_model")?) {
         (Some(provider), Some(model)) => Some(ModelChoice { provider, model }),
         (None, None) => None,
         _ => {
