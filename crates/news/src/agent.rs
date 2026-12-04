@@ -11,6 +11,7 @@ use crate::trace::{clip_subprocess_text, log_trace};
 use claw_core::budget::monotonic_secs;
 use serde_json::json;
 use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -210,11 +211,14 @@ fn run_agent_once(
     );
 
     let started = Instant::now();
+    // Its own process group, so a timeout can kill everything the agent
+    // started, not just the agent: see `kill_group`.
     let spawned = Command::new(agent_binary())
         .args(["agent", "--isolated", "-m", prompt])
         .env("NULLCLAW_AGENT_TIMING_TRACE", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .process_group(0)
         .spawn();
 
     let mut child = match spawned {
@@ -267,6 +271,7 @@ fn run_agent_once(
             }
             Ok(None) => {
                 if Instant::now() >= deadline {
+                    kill_group(&child);
                     let _ = child.kill();
                     let _ = child.wait();
                     timed_out = true;
@@ -356,6 +361,24 @@ fn strip_leading_tool_call_close(stdout: &str) -> (&str, usize) {
         count += 1;
     }
     (rest, count)
+}
+
+/// SIGKILL the child's whole process group (`process_group(0)` made the
+/// child its leader, so the group id is its pid).
+///
+/// `Child::kill` alone reaches only the direct child. Anything it spawned —
+/// the stub's `sleep` in the tests, whatever `nullclaw agent` forks in
+/// production — was reparented to init and ran on, holding the stdout and
+/// stderr pipes open, until it finished by itself. Called while the child is
+/// still unreaped, so its pid, and with it the group id, cannot have been
+/// reused yet.
+fn kill_group(child: &std::process::Child) {
+    if let Ok(pgid) = libc::pid_t::try_from(child.id()) {
+        // SAFETY: kill(2) takes no pointers; a negative pid names a group.
+        unsafe {
+            libc::kill(-pgid, libc::SIGKILL);
+        }
+    }
 }
 
 /// Read to EOF, appending as it goes so a caller that gives up still sees

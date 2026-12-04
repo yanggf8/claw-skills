@@ -1367,6 +1367,7 @@ dependencies = [
  "ferrous-opencc",
  "flate2",
  "jiff",
+ "libc",
  "quick-xml",
  "regex",
  "serde",
