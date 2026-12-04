@@ -260,35 +260,85 @@ fn run_agent_once(
         std::thread::spawn(move || read_into(&mut err_pipe, &buf))
     };
 
+    // One deadline covers the exit *and* the drain. A child that exits after
+    // backgrounding a process hands it stdout/stderr, the pipes stay open, and
+    // an unbounded join would wait as long as that descendant lives.
+    //
+    // The exit is observed with `WNOWAIT`, so the child stays an unreaped
+    // zombie until the drain is over. A zombie keeps its pid allocated, and
+    // with it the group id (`process_group(0)` made them equal), so
+    // `kill_group` at the deadline cannot reach a reused id — the reason it is
+    // safe to call after the child has exited. Only once the wait is over is
+    // the child reaped. A failed probe never skips that: see
+    // `after_probe_error` and `teardown`.
     let deadline = started + Duration::from_secs(timeout_secs);
     let mut timed_out = false;
-    let mut code = 0;
+    let mut state = ChildState::Running(Probe::NoWait);
+    let drained = || out_handle.is_finished() && err_handle.is_finished();
     loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                code = status.code().unwrap_or(1);
-                break;
-            }
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    kill_group(&child);
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    timed_out = true;
-                    break;
+        if let ChildState::Running(probe) = state {
+            let probed = match probe {
+                Probe::NoWait => exited_unreaped(&child).map(|e| e.then_some(ChildState::Exited)),
+                Probe::Std => child
+                    .try_wait()
+                    .map(|s| s.map(|s| ChildState::Reaped(s.code().unwrap_or(1)))),
+            };
+            state = match probed {
+                Ok(Some(next)) => next,
+                Ok(None) => state,
+                Err(e) => {
+                    let next = after_probe_error(&e);
+                    log_trace(
+                        "llm_agent_wait_error",
+                        json!({"variant": variant, "error": e.to_string(),
+                               "next": format!("{next:?}")}),
+                    );
+                    next
                 }
-                std::thread::sleep(Duration::from_millis(20));
+            };
+        }
+        if state.settled() && drained() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            let plan = teardown(state);
+            if state.settled() {
+                // Exited, but a descendant still holds its output pipes.
+                log_trace(
+                    "llm_agent_drain_timeout",
+                    json!({"variant": variant, "timeout_secs": timeout_secs,
+                           "group_killed": plan.kill_group}),
+                );
             }
+            if plan.kill_group {
+                kill_group(&child);
+            }
+            if plan.kill_child {
+                let _ = child.kill();
+            }
+            if plan.wait {
+                let _ = child.wait();
+            }
+            timed_out = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let code = match state {
+        // Reap now that the drain is over; this is the real exit status.
+        ChildState::Exited if !timed_out => match child.wait() {
+            Ok(status) => status.code().unwrap_or(1),
             Err(e) => {
                 log_trace(
                     "llm_agent_wait_error",
                     json!({"variant": variant, "error": e.to_string()}),
                 );
-                code = 1;
-                break;
+                1
             }
-        }
-    }
+        },
+        ChildState::Reaped(c) => c,
+        _ => 1,
+    };
 
     let snapshot = |b: &Arc<Mutex<String>>| b.lock().map(|g| g.clone()).unwrap_or_default();
     if timed_out {
@@ -315,8 +365,8 @@ fn run_agent_once(
         };
     }
 
-    // The process exited on its own, so both pipes are closed and joining is
-    // bounded — take the complete output rather than a snapshot.
+    // Both readers reached EOF inside the deadline, so joining cannot block —
+    // take the complete output rather than a snapshot.
     let _ = out_handle.join();
     let _ = err_handle.join();
     let (stdout, stderr) = (snapshot(&out_buf), snapshot(&err_buf));
@@ -363,15 +413,92 @@ fn strip_leading_tool_call_close(stdout: &str) -> (&str, usize) {
     (rest, count)
 }
 
+/// How the child's exit is being observed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Probe {
+    /// `waitid(WNOWAIT)`: sees the exit and leaves the zombie, so the pid —
+    /// and the group id with it — stays pinned.
+    NoWait,
+    /// `Child::try_wait`, after the `WNOWAIT` probe failed for a reason other
+    /// than `ECHILD`. It reaps, but std records that, and its own `kill`
+    /// refuses to signal a pid it has reaped — so the fallback can never lose
+    /// the child, only the group kill.
+    Std,
+}
+
+/// What is known about the child between probes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChildState {
+    /// Not seen to exit.
+    Running(Probe),
+    /// Exited, unreaped: a zombie pinning its pid and group id.
+    Exited,
+    /// Reaped by std's `try_wait`, with this exit code.
+    Reaped(i32),
+    /// `ECHILD`: something else reaped it. The pid may already belong to
+    /// another process, so nothing may be sent to it, nor waited on.
+    Gone,
+}
+
+impl ChildState {
+    /// The child has stopped running; only the drain is left.
+    fn settled(self) -> bool {
+        !matches!(self, ChildState::Running(_))
+    }
+}
+
+/// Where a failed probe leaves the child. `ECHILD` is proof it was reaped
+/// elsewhere; any other error says nothing about it, so std takes over
+/// probing and the child is still reaped — by `try_wait`, or at the deadline.
+fn after_probe_error(e: &std::io::Error) -> ChildState {
+    if e.raw_os_error() == Some(libc::ECHILD) {
+        ChildState::Gone
+    } else {
+        ChildState::Running(Probe::Std)
+    }
+}
+
+/// What the deadline may do to the child in `state`.
+#[derive(Debug, PartialEq, Eq)]
+struct Teardown {
+    kill_group: bool,
+    kill_child: bool,
+    wait: bool,
+}
+
+/// Every state but [`ChildState::Gone`] ends reaped: an unreaped child is
+/// waited on here, a reaped one already was. Signals go only where the pid is
+/// known to be ours: the group only while `WNOWAIT` pins it, the child through
+/// std, which will not signal a pid it has reaped.
+fn teardown(state: ChildState) -> Teardown {
+    match state {
+        ChildState::Running(Probe::NoWait) | ChildState::Exited => Teardown {
+            kill_group: true,
+            kill_child: true,
+            wait: true,
+        },
+        ChildState::Running(Probe::Std) => Teardown {
+            kill_group: false,
+            kill_child: true,
+            wait: true,
+        },
+        ChildState::Reaped(_) | ChildState::Gone => Teardown {
+            kill_group: false,
+            kill_child: false,
+            wait: false,
+        },
+    }
+}
+
 /// SIGKILL the child's whole process group (`process_group(0)` made the
 /// child its leader, so the group id is its pid).
 ///
 /// `Child::kill` alone reaches only the direct child. Anything it spawned —
 /// the stub's `sleep` in the tests, whatever `nullclaw agent` forks in
 /// production — was reparented to init and ran on, holding the stdout and
-/// stderr pipes open, until it finished by itself. Called while the child is
-/// still unreaped, so its pid, and with it the group id, cannot have been
-/// reused yet.
+/// stderr pipes open, until it finished by itself. Called only while the child
+/// is still unreaped — running, or a zombie held by [`exited_unreaped`] — so
+/// its pid, and with it the group id, cannot have been reused yet.
 fn kill_group(child: &std::process::Child) {
     if let Ok(pgid) = libc::pid_t::try_from(child.id()) {
         // SAFETY: kill(2) takes no pointers; a negative pid names a group.
@@ -379,6 +506,32 @@ fn kill_group(child: &std::process::Child) {
             libc::kill(-pgid, libc::SIGKILL);
         }
     }
+}
+
+/// Whether the child has exited, **without reaping it** (`WNOWAIT`).
+///
+/// `Child::try_wait` reaps, which frees the pid — and the group id with it —
+/// for reuse while a descendant may still hold the pipes. Left a zombie, the
+/// child pins both until [`std::process::Child::wait`] reaps it.
+fn exited_unreaped(child: &std::process::Child) -> std::io::Result<bool> {
+    let pid = libc::id_t::from(child.id());
+    // SAFETY: an all-zero siginfo_t is a valid value, and waitid(2) writes
+    // only into the struct it is given.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let rc = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            pid,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // With WNOHANG and no state change, waitid leaves si_pid zero.
+    // SAFETY: reading a field waitid has filled in (or left zeroed).
+    Ok(unsafe { info.si_pid() } != 0)
 }
 
 /// Read to EOF, appending as it goes so a caller that gives up still sees
@@ -453,5 +606,63 @@ mod tool_call_tests {
         for s in ["", " \n", "\n  - #6 甲\n\n", "- #6 甲"] {
             assert_eq!(strip(s), (s, 0));
         }
+    }
+}
+
+#[cfg(test)]
+mod reap_tests {
+    use super::{after_probe_error, teardown, ChildState, Probe, Teardown};
+    use std::io::Error;
+
+    const NOTHING: Teardown = Teardown {
+        kill_group: false,
+        kill_child: false,
+        wait: false,
+    };
+
+    #[test]
+    fn echild_means_reaped_elsewhere_and_nothing_is_sent_to_the_pid() {
+        let state = after_probe_error(&Error::from_raw_os_error(libc::ECHILD));
+        assert_eq!(state, ChildState::Gone);
+        assert!(state.settled());
+        assert_eq!(teardown(state), NOTHING);
+    }
+
+    #[test]
+    fn any_other_probe_error_falls_back_to_std_and_still_reaps() {
+        for errno in [libc::EINVAL, libc::EPERM, libc::ENOSYS] {
+            let state = after_probe_error(&Error::from_raw_os_error(errno));
+            assert_eq!(state, ChildState::Running(Probe::Std), "errno {errno}");
+            assert!(
+                !state.settled(),
+                "errno {errno}: the wait loop would stop probing"
+            );
+            let plan = teardown(state);
+            assert!(plan.wait && plan.kill_child, "errno {errno}: {plan:?}");
+            assert!(
+                !plan.kill_group,
+                "errno {errno}: the group is no longer pinned"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unreaped_child_is_killed_with_its_group_and_reaped() {
+        for state in [ChildState::Running(Probe::NoWait), ChildState::Exited] {
+            assert_eq!(
+                teardown(state),
+                Teardown {
+                    kill_group: true,
+                    kill_child: true,
+                    wait: true
+                },
+                "{state:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_child_std_already_reaped_is_neither_signalled_nor_waited() {
+        assert_eq!(teardown(ChildState::Reaped(0)), NOTHING);
     }
 }
