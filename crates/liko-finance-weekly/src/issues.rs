@@ -27,3 +27,25 @@ pub fn already_done(status: Option<&str>) -> bool {
 pub fn issue_url(base: &str, stream: &str, target_date: &str) -> String {
     format!("{}/{stream}/{target_date}/", base.trim_end_matches('/'))
 }
+
+/// The stored veto on an issue, from `streams issues get <id>` output.
+///
+/// An issue is vetoed when it is `skipped` **and** its validation summary
+/// opens with [`crate::review::VETO_MARKER`]. Both are required: a week
+/// skipped for failing validation is retried as before. The veto lives in
+/// exactly those two fields, so any change to either lifts it — that is the
+/// owner's override, not a hole. The documented way is `update-body <id>
+/// --reset`, which clears the summary and sets the issue back to `planned`;
+/// a manual status change or a later explicit summary does the same.
+pub fn veto_of(detail: &str) -> Option<String> {
+    let field = |name: &str| {
+        let prefix = format!("{name}: ");
+        detail
+            .lines()
+            .find_map(|l| l.strip_prefix(prefix.as_str()))
+            .map(str::trim)
+    };
+    let summary = field("validation_summary")?;
+    (field("status")? == "skipped" && summary.starts_with(crate::review::VETO_MARKER))
+        .then(|| summary.to_string())
+}

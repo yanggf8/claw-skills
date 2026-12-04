@@ -45,14 +45,60 @@ Live weekly run (`--site-url` is required; the issue is read at
 5. Ask the nullclaw agent to draft exactly one issue body in liko's voice,
    plus a one-line headline for the issue (between `BEGIN_ISSUE_TITLE` /
    `END_ISSUE_TITLE`).
-6. `persona-core streams issues validate-body @<draft>`
-7. The drafting context already includes the default style prompt block
+6. **Review (optional).** When `skills.liko_finance_weekly.checklist_provider`
+   and `checklist_model` are both set in the nullclaw config (`$CLAW_CONFIG`,
+   default `~/.nullclaw/config.json`), the draft — without the AI disclosure
+   line — goes to `nullclaw agent --isolated --provider … --model …` with the
+   finance checklist (traceable numbers, source-level compliance, no
+   certainty or personal advice, jurisdiction and date for tax/legal claims,
+   headline no stronger than the body, liko's own voice). The reply is
+   `BEGIN_REVIEW_VERDICT` (`pass` / `revised` / `unfixable`),
+   `BEGIN_REVIEW_PROBLEMS`, `BEGIN_ISSUE_TITLE`, `BEGIN_ISSUE_BODY` blocks; the
+   reviewer may only delete, soften or correct. The program re-attaches the
+   disclosure line and rejects a revision that adds any citation marker
+   not in the draft. Markers are normalised before comparing: `[來源 #N]`
+   also in `［ ］` / `【 】` brackets (`[來源政策]` is prose, not a marker), and
+   URLs keep a balanced `(…)` but not trailing prose punctuation (ASCII or
+   full-width). No length floor: deleting most of an over-claiming issue is a
+   valid review.
+   - `pass` / `revised` → the reviewed body goes on to validation.
+   - Call failed, timed out (`--agent-timeout` bounds the reviewer's exit
+     and the draining of its output together), unparseable, or a new
+     citation marker → the
+     unreviewed draft goes on, and a `[skill-event] liko-finance-weekly skill
+     fell back from the reviewed body to the unreviewed draft because …` line
+     is printed on **both** stderr and stdout.
+   - `unfixable` → nothing is published; the issue is marked `skipped` with a
+     validation summary that opens with `[reviewer-veto]` and lists the
+     problems, the problem list is printed on stdout and stderr, and the run
+     reports `[skill-status:failed]`.
+   - **The veto sticks.** Every run reads the issue back with
+     `streams issues get <id>` before drafting; an issue that is `skipped`
+     with a `[reviewer-veto]` summary is not redrafted, reviewed or
+     published, and the run reports `[skill-status:failed]` naming the veto.
+     Without this, nullclaw's `retry_once` would redraft the same issue and,
+     if that review failed, publish it unreviewed. An issue skipped for
+     failing validation carries no marker and is retried as before. The
+     veto lives in those two fields — `status=skipped` and the
+     `[reviewer-veto]` summary — so any manual change of either lifts it;
+     that is the owner's override. The documented way is
+     `persona-core streams issues update-body <id> --reset`.
+   - Neither key set → no review; one key set, a non-string value, or
+     `skills` / `skills.liko_finance_weekly` present but not an object → the
+     run fails before touching the issue.
+7. `persona-core streams issues validate-body @<draft>`; on failure one repair
+   pass that may fix format violations only, never factual statements. A
+   repair that adds a citation marker not in the body it was given (the
+   reviewed body, or the draft when there was no review) counts as failing
+   validation: the issue is marked `skipped` and the run reports failed.
+8. The drafting context already includes the default style prompt block
    (`persona-core style show default --as-prompt-block`).
-8. If valid, write back with `streams issues update-body`, then store the
+9. If valid, write back with `streams issues update-body` (the validation
+   summary records the review outcome), then store the
    headline with `streams issues update <id> --title-hint`. A missing or
    malformed headline is logged and skipped; persona-core then titles the issue
    `<stream title> <date>`.
-9. Publish with `streams issues publish <id> --target telegram --public-url <issue url>`.
+10. Publish with `streams issues publish <id> --target telegram --public-url <issue url>`.
    The issue is read on the owner's site (persona-core `workers/wealth-site-rs`,
    which reads published issues straight from the DB), not on dev.to: the
    dev.to account was flagged read-only on 2026-11-27. Every body opens with
@@ -60,8 +106,10 @@ Live weekly run (`--site-url` is required; the issue is read at
 
 ## Safety
 
-- `--dry-run` drafts and validates only; it does not write the issue body
-  and does not publish.
+- `--dry-run` drafts, reviews and validates only; it does not write the issue
+  body and does not publish. It prints `review: not configured | pass (N
+  problems) | revised (N problems) | skipped: <reason> | unfixable (N problems)
+  | vetoed earlier`.
 - The publish step is entirely handled by `persona-core`, which loads the
   Telegram bot token internally.
 - Failed-run body snapshots under `liko-finance-weekly/failed/` are local

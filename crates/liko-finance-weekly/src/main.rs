@@ -8,14 +8,23 @@
 //!
 //! ```text
 //! doctor → prepare issue → already published? stop
-//!        → load context → draft → validate
-//!        → failed? one repair pass → validate again
+//!        → load context → vetoed by an earlier review? report failed, stop
+//!        → draft
+//!        → reviewer configured? review (see review.rs)
+//!             unfixable → mark skipped with the veto marker, report failed
+//!             call failed / reply unusable → go on with the draft, warn
+//!        → validate
+//!        → failed? one repair pass → added a citation? treat as failed
+//!                                    → validate again
 //!        → still failed? mark skipped, report failed
 //!        → passed? update-body → set title_hint → publish
 //! ```
 //!
-//! The headline comes from the first draft only; the repair pass rewrites the
-//! body, not the title. A missing or malformed headline is logged and the issue
+//! The draft → validate part lives in `pipeline.rs` behind a seam, so it is
+//! tested offline; this file supplies the live steps and does the writes.
+//!
+//! The headline comes from the first draft, softened by the reviewer when one
+//! ran (see `review::check`); the repair pass rewrites the body, not the title. A missing or malformed headline is logged and the issue
 //! ships without one (persona-core then titles it "<stream title> <date>").
 //!
 //! One repair pass, not a loop: a validator that rejects the same body twice is
@@ -26,11 +35,11 @@ use std::time::Duration;
 
 use claw_core::marker::SkillStatus;
 use claw_core::outcome::{finish, Finish};
+use liko_finance_weekly::config::{load_reviewer, ModelChoice};
 use liko_finance_weekly::issues::{already_done, issue_url, status_of};
-use liko_finance_weekly::proc::{
-    agent, body_between, issue_title, log, paragraphs, run, run_ok, with_disclosure,
-};
-use liko_finance_weekly::prompts;
+use liko_finance_weekly::pipeline::{prepare, Prepared, Steps};
+use liko_finance_weekly::proc::{agent, log, reviewer_agent, run, run_ok};
+use liko_finance_weekly::review::veto_summary;
 use liko_finance_weekly::schedule::next_sunday_taipei;
 
 const STREAM: &str = "weekly-intl-wealth-signals";
@@ -139,12 +148,66 @@ fn validate(path: &str) -> (bool, String) {
     (o.ok(), report)
 }
 
+/// The live [`Steps`]: the nullclaw agent, the configured reviewer, and
+/// persona-core's validator reading the body from a temp file. The path of the
+/// last body validated is kept, because a passing body is written back from it.
+struct LiveSteps {
+    issue_id: String,
+    timeout: Duration,
+    prefix: String,
+    attempt: u32,
+    path: Option<String>,
+}
+
+impl Steps for LiveSteps {
+    fn issue_detail(&mut self) -> Result<String, String> {
+        run_ok(&["persona-core", "streams", "issues", "get", &self.issue_id])
+    }
+
+    fn write(&mut self, prompt: &str) -> Result<String, String> {
+        agent(prompt, self.timeout)
+    }
+
+    fn review(&mut self, prompt: &str, reviewer: &ModelChoice) -> Result<String, String> {
+        reviewer_agent(prompt, self.timeout, reviewer)
+    }
+
+    fn validate(&mut self, body: &str) -> Result<(bool, String), String> {
+        let prefix = match self.attempt {
+            0 => self.prefix.clone(),
+            _ => format!("{}repair-", self.prefix),
+        };
+        self.attempt += 1;
+        let path = write_temp(&prefix, body)?;
+        let result = validate(&path);
+        self.path = Some(path);
+        Ok(result)
+    }
+}
+
+/// Record that this week's issue will not go out.
+fn mark_skipped(issue_id: &str, summary: &str) -> Result<String, String> {
+    run_ok(&[
+        "persona-core", "streams", "issues", "update-body", issue_id,
+        "--no-validation-ok",
+        "--validation-summary", summary,
+        "--status", "skipped",
+    ])
+}
+
 fn run_skill(args: &Args) -> Result<(), String> {
     // Before any write: a live run that could not link its issue would
     // publish a Telegram summary pointing nowhere.
     if !args.dry_run && !args.check && args.site_url.is_none() {
         return Err("--site-url is required for a live run".into());
     }
+    // Read before anything runs: a broken reviewer setting must fail the run
+    // up front, not after an issue was prepared.
+    let reviewer = load_reviewer(&claw_core::config::resolve_config_path(None))?;
+    log(&match &reviewer {
+        Some(r) => format!("reviewer: {} / {}", r.provider, r.model),
+        None => "reviewer: not configured".into(),
+    });
     run_ok(&["persona-core", "doctor"])?;
     run_ok(&["persona-core", "streams", "issues", "--help"])?;
     if args.check {
@@ -173,57 +236,72 @@ fn run_skill(args: &Args) -> Result<(), String> {
     log("stage: load_context start");
     let context = load_context(&issue_id, &target_date)?;
 
-    log("stage: draft start (agent call)");
-    let timeout = Duration::from_secs(args.agent_timeout);
-    let reply = agent(&prompts::DRAFT.replace("{context}", &context), timeout)?;
-    let mut body = with_disclosure(&paragraphs(&body_between(&reply, "BEGIN_ISSUE_BODY", "END_ISSUE_BODY")));
-    log(&format!("stage: draft done ({} chars)", body.len()));
-    let title = match issue_title(&reply) {
-        Ok(t) => {
-            log(&format!("title: {t}"));
-            Some(t)
+    let mut steps = LiveSteps {
+        issue_id: issue_id.clone(),
+        timeout: Duration::from_secs(args.agent_timeout),
+        prefix: format!("liko-{target_date}-"),
+        attempt: 0,
+        path: None,
+    };
+    let mut out = std::io::stdout();
+    let mut err = std::io::stderr();
+    let prepared = prepare(&mut steps, &context, reviewer.as_ref(), &mut out, &mut err)?;
+
+    let (path, title, review) = match prepared {
+        Prepared::Valid {
+            body: _,
+            title,
+            review,
+        } => (
+            steps
+                .path
+                .clone()
+                .ok_or("validated body was never written")?,
+            title,
+            review,
+        ),
+        Prepared::Invalid { report, review } => {
+            log("validation failed after repair pass");
+            log(&report);
+            if args.dry_run {
+                println!("review: {}", review.summary());
+            } else {
+                mark_skipped(
+                    &issue_id,
+                    "R1/R2/R3 validation failed after one repair pass; issue skipped",
+                )?;
+            }
+            // The first line names the cause — the validator's first
+            // violation, or a citation the repair pass brought in.
+            let cause = report.lines().next().unwrap_or("").trim();
+            return Err(format!("validation failed after repair pass: {cause}"));
         }
-        Err(e) => {
-            log(&format!("title: none ({e}); publishing with the default title"));
-            None
+        Prepared::Rejected { problems } => {
+            // The problems are already on stdout and stderr (review::announce).
+            if args.dry_run {
+                println!("review: unfixable ({} problems)", problems.len());
+            } else {
+                // The marker makes the veto stick: a retry of this run, or
+                // next week's run for the same date, stops here instead of
+                // redrafting (see review::VETO_MARKER).
+                mark_skipped(&issue_id, &veto_summary(&problems))?;
+            }
+            return Err("reviewer verdict unfixable; issue not published".into());
+        }
+        Prepared::Vetoed { summary } => {
+            let reason = format!(
+                "issue {issue_id} was vetoed by an earlier review and is not redrafted; \
+                 lift with `persona-core streams issues update-body {issue_id} --reset`. {summary}"
+            );
+            // stdout too: it is the cron output the owner is sent.
+            println!("[{SKILL}] {reason}");
+            if args.dry_run {
+                println!("review: vetoed earlier");
+            }
+            return Err(reason);
         }
     };
-
-    let mut path = write_temp(&format!("liko-{target_date}-"), &body)?;
-    log("stage: validate start");
-    let (mut passed, mut report) = validate(&path);
-    log(&format!("stage: validate done (passed={passed})"));
-
-    if !passed {
-        log("stage: repair start (initial validation failed, one repair pass)");
-        let prompt = prompts::REPAIR
-            .replace("{body}", &body)
-            .replace("{validation_report}", &report);
-        let reply = agent(&prompt, timeout)?;
-        body = with_disclosure(&paragraphs(&body_between(&reply, "BEGIN_ISSUE_BODY", "END_ISSUE_BODY")));
-        log(&format!("stage: repair done ({} chars)", body.len()));
-        path = write_temp(&format!("liko-{target_date}-repair-"), &body)?;
-        log("stage: re-validate start");
-        let second = validate(&path);
-        passed = second.0;
-        report = second.1;
-        log(&format!("stage: re-validate done (passed={passed})"));
-    }
-
-    if !passed {
-        log("validation failed after repair pass");
-        log(&report);
-        if !args.dry_run {
-            run_ok(&[
-                "persona-core", "streams", "issues", "update-body", &issue_id,
-                "--no-validation-ok",
-                "--validation-summary",
-                "R1/R2/R3 validation failed after one repair pass; issue skipped",
-                "--status", "skipped",
-            ])?;
-        }
-        return Err("validation failed after repair pass".into());
-    }
+    log(&format!("review: {}", review.summary()));
 
     if args.dry_run {
         println!("dry_run: yes");
@@ -231,6 +309,7 @@ fn run_skill(args: &Args) -> Result<(), String> {
         println!("target_date: {target_date}");
         println!("body_path: {path}");
         println!("validation: passed");
+        println!("review: {}", review.summary());
         println!("title: {}", title.as_deref().unwrap_or("-"));
         println!("would_update_body: yes");
         println!("would_publish: yes");
@@ -241,12 +320,15 @@ fn run_skill(args: &Args) -> Result<(), String> {
     }
 
     log("stage: update-body start");
+    // The review outcome rides along in the issue record, so an unreviewed
+    // week stays visible in persona-core after the cron output scrolls away.
+    let validation_summary = format!("R1/R2/R3 validation passed; review: {}", review.summary());
     let body_arg = format!("@{path}");
     run_ok(&[
         "persona-core", "streams", "issues", "update-body", &issue_id,
         "--body", &body_arg,
         "--validation-ok",
-        "--validation-summary", "R1/R2/R3 validation passed",
+        "--validation-summary", &validation_summary,
         "--status", "validated",
     ])?;
 

@@ -1239,7 +1239,9 @@ version = "0.1.0"
 dependencies = [
  "claw-core",
  "jiff",
+ "libc",
  "pulldown-cmark",
+ "serde_json",
 ]
 
 [[package]]
