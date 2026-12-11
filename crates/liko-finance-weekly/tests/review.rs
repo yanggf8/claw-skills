@@ -61,7 +61,9 @@ fn shaped(body: &str) -> String {
 }
 
 struct Fake {
-    detail: String,
+    /// The status `streams issues list` shows.
+    status: Option<&'static str>,
+    detail: Result<String, String>,
     writes: Vec<String>,
     write_prompts: Vec<String>,
     review: Result<String, String>,
@@ -73,7 +75,12 @@ struct Fake {
 impl Fake {
     fn new(review: Result<String, String>) -> Self {
         Fake {
-            detail: issue_detail("planned", "-"),
+            // A week's first run, as persona-core answers it: `planned`, and no
+            // deliverable row for `get` to read.
+            status: Some("planned"),
+            detail: Err("persona-core streams issues get 42 exited 5: persona-core: \
+                         conflict: issue '42' has no deliverable mirror"
+                .into()),
             writes: vec![draft_reply()],
             write_prompts: Vec::new(),
             review,
@@ -86,7 +93,7 @@ impl Fake {
 
 impl Steps for Fake {
     fn issue_detail(&mut self) -> Result<String, String> {
-        Ok(self.detail.clone())
+        self.detail.clone()
     }
     fn write(&mut self, prompt: &str) -> Result<String, String> {
         self.write_prompts.push(prompt.to_string());
@@ -128,7 +135,16 @@ struct Run {
 
 fn run(mut fake: Fake, reviewer: Option<ModelChoice>) -> Run {
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let prepared = prepare(&mut fake, "CONTEXT", reviewer.as_ref(), &mut out, &mut err).unwrap();
+    let status = fake.status;
+    let prepared = prepare(
+        &mut fake,
+        "CONTEXT",
+        status,
+        reviewer.as_ref(),
+        &mut out,
+        &mut err,
+    )
+    .unwrap();
     Run {
         prepared,
         fake,
@@ -446,14 +462,55 @@ fn a_retry_after_an_unfixable_verdict_neither_redrafts_nor_publishes() {
     // Run 2 (nullclaw's retry_once, same issue): this time the reviewer call
     // would fail — the case that used to publish the unreviewed redraft.
     let mut fake = Fake::new(Err("exit code 1: quota exhausted".into()));
-    fake.detail = issue_detail("skipped", &stored);
+    fake.status = Some("skipped");
+    fake.detail = Ok(issue_detail("skipped", &stored));
     let r = run(fake, Some(reviewer()));
 
-    assert_eq!(r.prepared, Prepared::Vetoed { summary: stored });
+    assert_eq!(
+        r.prepared,
+        Prepared::Vetoed {
+            summary: stored.clone()
+        }
+    );
     assert!(r.fake.write_prompts.is_empty(), "redrafted a vetoed issue");
     assert!(r.fake.review_prompts.is_empty());
     assert!(r.fake.validated.is_empty(), "validated a vetoed issue");
     assert!(r.err.contains("vetoed"), "{}", r.err);
+
+    // A listing that does not show the issue must not let the veto through.
+    let mut fake = Fake::new(Err("exit code 1: quota exhausted".into()));
+    fake.status = None;
+    fake.detail = Ok(issue_detail("skipped", &stored));
+    let r = run(fake, Some(reviewer()));
+    assert_eq!(r.prepared, Prepared::Vetoed { summary: stored });
+}
+
+#[test]
+fn a_weeks_first_run_drafts_although_the_issue_cannot_be_read_back() {
+    // 2026-12-06: `get` exited 5 on the fresh issue and no issue went out.
+    let r = run(
+        Fake::new(Ok(review_reply("pass", "無", &draft_body()))),
+        Some(reviewer()),
+    );
+    assert!(r.fake.detail.is_err());
+    assert_eq!(valid_body(&r.prepared), shaped(&draft_body()));
+}
+
+#[test]
+fn an_issue_that_must_be_read_back_but_cannot_stops_the_run() {
+    for status in [Some("skipped"), Some("drafted"), None] {
+        let mut fake = Fake::new(Ok(review_reply("pass", "無", &draft_body())));
+        let r = prepare(
+            &mut fake,
+            "CONTEXT",
+            status,
+            None,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        );
+        assert!(r.unwrap_err().contains("exited 5"), "{status:?}");
+        assert!(fake.write_prompts.is_empty(), "{status:?} was drafted");
+    }
 }
 
 #[test]
@@ -478,7 +535,9 @@ fn only_a_skipped_issue_with_the_marker_is_vetoed() {
         issue_detail("planned", &stored),
     ] {
         let mut fake = Fake::new(Ok(review_reply("pass", "無", &draft_body())));
-        fake.detail = detail.clone();
+        // Read back because the listing did not settle it.
+        fake.status = None;
+        fake.detail = Ok(detail.clone());
         let r = run(fake, Some(reviewer()));
         assert_eq!(valid_body(&r.prepared), shaped(&draft_body()), "{detail}");
     }

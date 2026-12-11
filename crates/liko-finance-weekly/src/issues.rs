@@ -19,6 +19,17 @@ pub fn already_done(status: Option<&str>) -> bool {
     matches!(status, Some("published") | Some("delivered"))
 }
 
+/// Whether this run must read the issue back to look for a reviewer veto.
+///
+/// Only `planned` is exempt. A freshly prepared issue is `planned` and has no
+/// deliverable row, which `streams issues get` answers with a conflict (exit
+/// 5) — every week's first run starts there — and [`veto_of`] needs `skipped`
+/// anyway. A status missing from the listing is read back, not assumed clean:
+/// skipping the check on a vetoed issue would publish it.
+pub fn needs_veto_check(status: Option<&str>) -> bool {
+    status != Some("planned")
+}
+
 /// Where an issue is read on the public site: `<base>/<stream>/<target_date>/`.
 ///
 /// The site Worker (persona-core `workers/wealth-site-rs`) routes exactly this

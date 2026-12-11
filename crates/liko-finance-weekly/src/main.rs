@@ -245,7 +245,14 @@ fn run_skill(args: &Args) -> Result<(), String> {
     };
     let mut out = std::io::stdout();
     let mut err = std::io::stderr();
-    let prepared = prepare(&mut steps, &context, reviewer.as_ref(), &mut out, &mut err)?;
+    let prepared = prepare(
+        &mut steps,
+        &context,
+        status.as_deref(),
+        reviewer.as_ref(),
+        &mut out,
+        &mut err,
+    )?;
 
     let (path, title, review) = match prepared {
         Prepared::Valid {

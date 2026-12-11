@@ -11,7 +11,7 @@
 use std::io::Write;
 
 use crate::config::ModelChoice;
-use crate::issues::veto_of;
+use crate::issues::{needs_veto_check, veto_of};
 use crate::proc::{body_between, issue_title, paragraphs, with_disclosure};
 use crate::prompts;
 use crate::review::{self, announce, Review};
@@ -19,6 +19,7 @@ use crate::review::{self, announce, Review};
 /// The outside world, as this sequence sees it.
 pub trait Steps {
     /// `streams issues get <id>`: the stored issue, read for a standing veto.
+    /// Not called for a `planned` issue ([`needs_veto_check`]).
     fn issue_detail(&mut self) -> Result<String, String>;
     /// The drafting model, for the draft and for the repair pass.
     fn write(&mut self, prompt: &str) -> Result<String, String>;
@@ -48,21 +49,25 @@ fn say(err: &mut impl Write, msg: &str) {
     let _ = writeln!(err, "[liko-finance-weekly] {msg}");
 }
 
+/// `status` is the issue's status in this run's `streams issues list`.
 pub fn prepare(
     steps: &mut impl Steps,
     context: &str,
+    status: Option<&str>,
     reviewer: Option<&ModelChoice>,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> Result<Prepared, String> {
     // Before the draft: a vetoed issue must not be redrafted, because a
     // redraft whose review then fails would publish unreviewed.
-    if let Some(summary) = veto_of(&steps.issue_detail()?) {
-        say(
-            err,
-            &format!("issue vetoed by an earlier review: {summary}"),
-        );
-        return Ok(Prepared::Vetoed { summary });
+    if needs_veto_check(status) {
+        if let Some(summary) = veto_of(&steps.issue_detail()?) {
+            say(
+                err,
+                &format!("issue vetoed by an earlier review: {summary}"),
+            );
+            return Ok(Prepared::Vetoed { summary });
+        }
     }
 
     say(err, "stage: draft start (agent call)");

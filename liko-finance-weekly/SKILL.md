@@ -72,8 +72,10 @@ Live weekly run (`--site-url` is required; the issue is read at
      validation summary that opens with `[reviewer-veto]` and lists the
      problems, the problem list is printed on stdout and stderr, and the run
      reports `[skill-status:failed]`.
-   - **The veto sticks.** Every run reads the issue back with
-     `streams issues get <id>` before drafting; an issue that is `skipped`
+   - **The veto sticks.** Unless the issue is `planned`, a
+     run reads it back with `streams issues get <id>` before drafting (a
+     freshly prepared issue is `planned` and has no deliverable for `get` to
+     read); an issue that is `skipped`
      with a `[reviewer-veto]` summary is not redrafted, reviewed or
      published, and the run reports `[skill-status:failed]` naming the veto.
      Without this, nullclaw's `retry_once` would redraft the same issue and,
