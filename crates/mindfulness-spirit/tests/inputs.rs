@@ -1,6 +1,6 @@
 //! Material gathering, template filling, and config resolution.
 
-use mindfulness_spirit::agent::args;
+use mindfulness_spirit::agent::{args, Output};
 use mindfulness_spirit::config::{settings_from, ModelChoice, DEFAULT_COLUMN_SLUG};
 use mindfulness_spirit::material::{
     is_chinese, material_text, parse_feed, prompt_items, quote, search_url, Item, QUERIES,
@@ -315,7 +315,13 @@ fn a_null_reviewer_pair_reads_as_unset() {
 
 #[test]
 fn the_agent_argv_names_the_model_only_when_one_is_chosen() {
-    assert_eq!(args("P", None), ["agent", "--isolated", "-m", "P"]);
+    // Changed rule: `--no-tools` follows `--isolated` in every call, chosen
+    // model or not — the material is already in the prompt, and a writer
+    // left browsing timed out instead of writing.
+    assert_eq!(
+        args("P", None),
+        ["agent", "--isolated", "--no-tools", "-m", "P"]
+    );
     let c = ModelChoice {
         provider: "anthropic".into(),
         model: "claude-opus-5-5".into(),
@@ -325,6 +331,7 @@ fn the_agent_argv_names_the_model_only_when_one_is_chosen() {
         [
             "agent",
             "--isolated",
+            "--no-tools",
             "--provider",
             "anthropic",
             "--model",
@@ -333,4 +340,128 @@ fn the_agent_argv_names_the_model_only_when_one_is_chosen() {
             "P"
         ]
     );
+}
+
+// ── pinned writer ────────────────────────────────────────────────────────────
+
+#[test]
+fn no_writer_is_configured_unless_asked_for() {
+    let s = settings_from(&json!({
+        "skills": {"mindfulness_spirit": {"persona_slug": "ping-w"}}
+    }))
+    .unwrap();
+    assert_eq!(s.writer, None);
+    assert_eq!(s.reviewer, None);
+}
+
+#[test]
+fn the_writer_comes_from_a_provider_and_model_pair() {
+    let s = settings_from(&json!({
+        "skills": {"mindfulness_spirit": {
+            "persona_slug": "ping-w",
+            "writer_provider": " minimax ",
+            "writer_model": "MiniMax-M3"
+        }}
+    }))
+    .unwrap();
+    assert_eq!(
+        s.writer,
+        Some(ModelChoice {
+            provider: "minimax".into(),
+            model: "MiniMax-M3".into()
+        })
+    );
+}
+
+#[test]
+fn half_a_writer_pair_is_an_error_naming_both_keys() {
+    for half in [
+        json!({"persona_slug": "ping-w", "writer_provider": "minimax"}),
+        json!({"persona_slug": "ping-w", "writer_model": "MiniMax-M3"}),
+    ] {
+        let e = settings_from(&json!({"skills": {"mindfulness_spirit": half}})).unwrap_err();
+        assert!(e.contains("writer_provider"), "{e}");
+        assert!(e.contains("writer_model"), "{e}");
+    }
+}
+
+#[test]
+fn a_writer_key_that_is_not_a_string_is_named_in_the_error() {
+    for (bad, key) in [
+        (
+            json!({"persona_slug": "ping-w", "writer_provider": "minimax", "writer_model": 5}),
+            "writer_model",
+        ),
+        (
+            json!({"persona_slug": "ping-w", "writer_provider": true, "writer_model": "m"}),
+            "writer_provider",
+        ),
+    ] {
+        let e = settings_from(&json!({"skills": {"mindfulness_spirit": bad}})).unwrap_err();
+        assert!(e.contains(&format!("{key} must be a string")), "{e}");
+    }
+}
+
+#[test]
+fn a_null_or_blank_writer_pair_reads_as_unset() {
+    for pair in [
+        json!({"persona_slug": "ping-w", "writer_provider": null, "writer_model": null}),
+        json!({"persona_slug": "ping-w", "writer_provider": "  ", "writer_model": ""}),
+    ] {
+        let s = settings_from(&json!({"skills": {"mindfulness_spirit": pair}})).unwrap();
+        assert!(s.writer.is_none());
+    }
+}
+
+// ── failure reasons ──────────────────────────────────────────────────────────
+
+fn output(code: i32, stderr: &str) -> Output {
+    Output {
+        code,
+        stdout: String::new(),
+        stderr: stderr.to_string(),
+    }
+}
+
+#[test]
+fn failure_reason_drops_info_lines_and_keeps_the_trailing_error() {
+    // nullclaw prints its `info(...)` timing lines first and the real error
+    // LAST; taking the first 500 chars kept the timings and lost the cause.
+    let r = output(
+        1,
+        "info(agent done in 12s)\ninfo(tokens: 9)\nerror: NoResponseContent\n",
+    )
+    .failure_reason();
+    assert!(r.contains("error: NoResponseContent"), "{r}");
+    assert!(!r.contains("info("), "{r}");
+    assert!(!r.contains('\n'), "{r}");
+}
+
+#[test]
+fn failure_reason_joins_to_one_line_and_keeps_the_last_500_chars() {
+    // Multi-byte on purpose: cutting by bytes would split a character, and
+    // taking the FIRST 500 chars would keep this head and lose the tail.
+    let stderr = format!("info(x)\n{}\n{}", "頭".repeat(100), "尾".repeat(600));
+    let r = output(2, &stderr).failure_reason();
+    assert!(!r.contains('\n'), "{r}");
+    assert!(
+        r.chars().count() <= "exit code 2: ".chars().count() + 500,
+        "{r}"
+    );
+    assert!(r.ends_with(&"尾".repeat(500)), "{r}");
+    assert!(!r.contains("頭"), "{r}");
+
+    // What is left is joined with a space so it stays one line.
+    let r = output(1, "error: first part\nsecond part\n").failure_reason();
+    assert!(r.contains("first part second part"), "{r}");
+}
+
+#[test]
+fn failure_reason_with_only_info_lines_is_just_the_exit_code() {
+    assert_eq!(
+        output(3, "info(a)\ninfo(b)\n").failure_reason(),
+        "exit code 3"
+    );
+    assert_eq!(output(4, "").failure_reason(), "exit code 4");
+    assert_eq!(output(5, "   \n\n").failure_reason(), "exit code 5");
 }

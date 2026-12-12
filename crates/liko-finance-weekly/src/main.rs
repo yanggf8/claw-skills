@@ -35,10 +35,10 @@ use std::time::Duration;
 
 use claw_core::marker::SkillStatus;
 use claw_core::outcome::{finish, Finish};
-use liko_finance_weekly::config::{load_reviewer, ModelChoice};
+use liko_finance_weekly::config::{load_models, ModelChoice};
 use liko_finance_weekly::issues::{already_done, issue_url, status_of};
 use liko_finance_weekly::pipeline::{prepare, Prepared, Steps};
-use liko_finance_weekly::proc::{agent, log, reviewer_agent, run, run_ok};
+use liko_finance_weekly::proc::{agent, log, reviewer_agent, run, run_ok, writer_agent};
 use liko_finance_weekly::review::veto_summary;
 use liko_finance_weekly::schedule::next_sunday_taipei;
 
@@ -157,6 +157,9 @@ struct LiveSteps {
     prefix: String,
     attempt: u32,
     path: Option<String>,
+    /// The pinned writer model, when configured. `write` serves both the
+    /// draft and the repair pass, so pinning it here pins both.
+    writer: Option<ModelChoice>,
 }
 
 impl Steps for LiveSteps {
@@ -165,7 +168,10 @@ impl Steps for LiveSteps {
     }
 
     fn write(&mut self, prompt: &str) -> Result<String, String> {
-        agent(prompt, self.timeout)
+        match &self.writer {
+            Some(w) => writer_agent(prompt, self.timeout, w),
+            None => agent(prompt, self.timeout),
+        }
     }
 
     fn review(&mut self, prompt: &str, reviewer: &ModelChoice) -> Result<String, String> {
@@ -201,12 +207,16 @@ fn run_skill(args: &Args) -> Result<(), String> {
     if !args.dry_run && !args.check && args.site_url.is_none() {
         return Err("--site-url is required for a live run".into());
     }
-    // Read before anything runs: a broken reviewer setting must fail the run
-    // up front, not after an issue was prepared.
-    let reviewer = load_reviewer(&claw_core::config::resolve_config_path(None))?;
+    // Read before anything runs: a broken reviewer or writer setting must
+    // fail the run up front, not after an issue was prepared.
+    let (reviewer, writer) = load_models(&claw_core::config::resolve_config_path(None))?;
     log(&match &reviewer {
         Some(r) => format!("reviewer: {} / {}", r.provider, r.model),
         None => "reviewer: not configured".into(),
+    });
+    log(&match &writer {
+        Some(w) => format!("writer: {} / {}", w.provider, w.model),
+        None => "writer: nullclaw default".into(),
     });
     run_ok(&["persona-core", "doctor"])?;
     run_ok(&["persona-core", "streams", "issues", "--help"])?;
@@ -242,6 +252,7 @@ fn run_skill(args: &Args) -> Result<(), String> {
         prefix: format!("liko-{target_date}-"),
         attempt: 0,
         path: None,
+        writer,
     };
     let mut out = std::io::stdout();
     let mut err = std::io::stderr();

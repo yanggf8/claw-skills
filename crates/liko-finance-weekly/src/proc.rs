@@ -78,44 +78,111 @@ pub fn agent(prompt: &str, timeout: Duration) -> Result<String, String> {
     }
 }
 
-/// Ask the configured reviewer model, with a wall-clock bound.
-///
-/// Not [`agent`]: `call_agent` discards the exit code and cannot name a model,
-/// and a reviewer that exited non-zero — quota exhausted, provider down — must
-/// read as a failed review, not as a reply. `--isolated` as in
-/// mindfulness-spirit: the review must not see or feed the agent's memory.
-pub fn reviewer_agent(
-    prompt: &str,
-    timeout: Duration,
-    choice: &crate::config::ModelChoice,
-) -> Result<String, String> {
+/// The `nullclaw agent` argv for the configured reviewer.
+/// `--isolated` as in mindfulness-spirit: the review must not see or feed
+/// the agent's memory.
+pub fn reviewer_args(prompt: &str, choice: &crate::config::ModelChoice) -> Vec<String> {
+    vec![
+        "agent".to_string(),
+        "--isolated".to_string(),
+        "--provider".to_string(),
+        choice.provider.clone(),
+        "--model".to_string(),
+        choice.model.clone(),
+        "-m".to_string(),
+        prompt.to_string(),
+    ]
+}
+
+/// The `nullclaw agent` argv for the pinned writer: today's call
+/// (`agent -m <prompt>`, as in [`agent`]) with only `--provider`/`--model`
+/// added. No `--isolated`, no `--no-tools` — this writer may rely on tools
+/// and memory; pinning the model is the whole of this change.
+pub fn writer_args(prompt: &str, choice: &crate::config::ModelChoice) -> Vec<String> {
+    vec![
+        "agent".to_string(),
+        "--provider".to_string(),
+        choice.provider.clone(),
+        "--model".to_string(),
+        choice.model.clone(),
+        "-m".to_string(),
+        prompt.to_string(),
+    ]
+}
+
+/// One line out of a failed agent's stderr: drop the `info(` lines, join
+/// what is left with a space, and keep the LAST 300 chars. A real nullclaw
+/// failure opens with more than 300 chars of `info(...)` lines, so taking
+/// the first 300 chars of stderr kept the timings and lost the cause (the
+/// provider error and `error: ApiError` at the end).
+pub fn failure_text(stderr: &str) -> String {
+    let kept: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("info("))
+        .collect();
+    let joined = kept.join(" ");
+    let extra = joined.chars().count().saturating_sub(300);
+    joined.chars().skip(extra).collect()
+}
+
+/// Run the agent with the argv `args` under the bound, sanitise the reply,
+/// and read a non-zero exit or an empty reply as an `Err` naming `empty`.
+/// Shared by the reviewer and the pinned writer so neither duplicates the
+/// other's bounded-run and sanitising rules.
+fn call_pinned(args: Vec<String>, timeout: Duration, empty: &str) -> Result<String, String> {
     let bin = claw_core::agent::agent_binary_path();
     let mut cmd = Command::new(&bin);
-    cmd.args([
-        "agent",
-        "--isolated",
-        "--provider",
-        &choice.provider,
-        "--model",
-        &choice.model,
-        "-m",
-        prompt,
-    ]);
+    cmd.args(&args);
     let done = run_bounded(cmd, timeout).map_err(|e| format!("{}: {e}", bin.display()))?;
     if !done.status.success() {
         return Err(format!(
             "exit code {}: {}",
             done.status.code().unwrap_or(-1),
-            done.stderr.trim().chars().take(300).collect::<String>()
+            failure_text(&done.stderr)
         ));
     }
     // Sanitized like the draft: protocol noise must not reach the body.
     let out = claw_core::sanitize::strip_agent_artifacts(&done.stdout, true);
     if out.trim().is_empty() {
-        Err("reviewer returned nothing".into())
+        Err(empty.into())
     } else {
         Ok(out)
     }
+}
+
+/// Ask the configured reviewer model, with a wall-clock bound.
+///
+/// Not [`agent`]: `call_agent` discards the exit code and cannot name a model,
+/// and a reviewer that exited non-zero — quota exhausted, provider down — must
+/// read as a failed review, not as a reply.
+pub fn reviewer_agent(
+    prompt: &str,
+    timeout: Duration,
+    choice: &crate::config::ModelChoice,
+) -> Result<String, String> {
+    call_pinned(
+        reviewer_args(prompt, choice),
+        timeout,
+        "reviewer returned nothing",
+    )
+}
+
+/// Ask the pinned writer model to draft, with a wall-clock bound.
+///
+/// Not [`agent`]: `call_agent` discards the exit code and cannot name a
+/// model, and a writer that exited non-zero must read as a failed draft,
+/// not as a reply (an empty one already does).
+pub fn writer_agent(
+    prompt: &str,
+    timeout: Duration,
+    choice: &crate::config::ModelChoice,
+) -> Result<String, String> {
+    call_pinned(
+        writer_args(prompt, choice),
+        timeout,
+        "writer returned nothing",
+    )
 }
 
 /// A finished [`run_bounded`] command.

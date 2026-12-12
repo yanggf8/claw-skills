@@ -49,7 +49,9 @@ with `tools/install-skill.sh mindfulness-spirit`, never by hand.
       "publish": true,
       "main_image_url": "https://example.com/cover.png",
       "checklist_provider": "anthropic",
-      "checklist_model": "claude-opus-5-5"
+      "checklist_model": "claude-opus-5-5",
+      "writer_provider": "anthropic-custom:https://api.minimax.io/anthropic",
+      "writer_model": "MiniMax-M3"
     }
   }
 }
@@ -62,11 +64,35 @@ visibility, but publish behavior is controlled by the persona-core column row.
 
 `checklist_provider` and `checklist_model` are optional and go together (one
 without the other is a config error). When set, the checklist pass runs on
-that model (`nullclaw agent --provider ... --model ...`) and nullclaw's default
-model stays behind it as the fallback reviewer: a reviewer that fails (out of
-API credit, down, timed out) costs one retry on the default, not the week's
-article. The writer pass always uses nullclaw's default model. `anthropic`
-needs `models.providers.anthropic.api_key` in the same config file.
+that model (`nullclaw agent --provider ... --model ...`) and the fallback
+reviewer behind it is the pinned writer's model when `writer_provider` /
+`writer_model` are set, else nullclaw's default model: a reviewer that fails
+(out of API credit, down, timed out) costs one retry, not the week's article.
+With no checklist model configured, the pinned writer (or the default) is the
+sole reviewer.
+
+`writer_provider` and `writer_model` are optional and go together, under
+exactly the same rules (both or neither; null or blank is unset; a non-string
+value is an error naming the key). When set, the writer pass runs on that
+model instead of following nullclaw's default — the default moved under this
+skill between 2026-12-04 and 2026-12-08 (MiniMax-M3 → M4 → M3.1-Flash), and
+2026-12-11's run broke with it, while MiniMax-M3 kept succeeding. A live run
+prints `Writer: <provider>/<model>` (or `Writer: default model`) beside the
+`Checklist reviewer:` line, whose `(fallback: …)` now names the real
+fallback. `anthropic` needs `models.providers.anthropic.api_key` in the
+same config file.
+
+Pinning by explicit `--provider`/`--model` also turns off nullclaw's own
+fallback chain for that call (`applyFallbackPolicy` in
+`~/nullclaw/src/agent/cli.zig` clears `fallback_providers` and
+`model_fallbacks` whenever an explicit model is given) — for the writer and
+for a `checklist_*` reviewer alike. If the pinned writer is down or
+rate-limited, the writer pass fails and nothing is published that week,
+rather than falling back to another model. And when both pairs are set, the
+last-resort reviewer behind a failed checklist is that same pinned writer
+model, also called without a chain behind it: the pinned model being down
+fails the writer, the reviewer and its fallback alike, and the installment
+stays `planned`.
 
 ## Flow
 
@@ -79,7 +105,21 @@ needs `models.providers.anthropic.api_key` in the same config file.
    `personas show`, `history list`, and `plans next` with `--as-prompt-block`.
 3. Render `prompts/writer.md.tmpl`; pass `prompts/checklist.md.tmpl` through.
 4. Write prompt + material TSV files to a temp directory.
-5. Run writer → checklist with `nullclaw agent --isolated` inside the skill.
+5. Run writer → checklist with `nullclaw agent --isolated --no-tools` inside
+   the skill (the material is already in the prompt; a model free to browse
+   spent its budget browsing). The writer runs on the pinned writer model
+   when configured, else the default. As each pass finishes, its raw stdout
+   and stderr are saved in the per-run work directory — `draft.md` /
+   `writer.stderr` for the writer, `review-N.md` / `review-N.stderr` for the
+   Nth reviewer attempt — on success and on failure alike, with one
+   exception: on a timeout only the first 10,000 characters of stdout and of
+   stderr are kept (`clip` in `agent.rs`), so the saved evidence in that case
+   is truncated, not the full raw output. A failure ends
+   stderr with one line carrying the work directory path first and the
+   reason's tail (the trailing `error: …`, not nullclaw's leading `info(…)`
+   timing lines), cut so the line fits the first 200 bytes the operator
+   preview keeps of the last stderr line; each reviewer's full reason rides
+   on its own earlier line.
 6. `columns installments prepare <column_slug> --print-id`.
 7. `columns installments update-body <id>` stores the body, restores
    `[來源 #N]`, and records validation status.

@@ -24,9 +24,14 @@ pub struct Settings {
     pub publish: bool,
     pub main_image_url: Option<String>,
     /// Who runs the checklist pass, when it is not nullclaw's default model.
-    /// Set by `checklist_provider` + `checklist_model` together; the default
-    /// model stays behind it as the fallback reviewer.
+    /// Set by `checklist_provider` + `checklist_model` together; behind it
+    /// stands the pinned writer's model when one is set, else the default.
     pub reviewer: Option<ModelChoice>,
+    /// Who runs the writer pass, when it is not nullclaw's default model.
+    /// Set by `writer_provider` + `writer_model` together. Behind a configured
+    /// reviewer it is the fallback reviewer, so the writer's model is tried
+    /// second there too.
+    pub writer: Option<ModelChoice>,
 }
 
 /// A `--provider` / `--model` pair handed to `nullclaw agent`.
@@ -87,34 +92,8 @@ pub fn settings_from(config: &serde_json::Value) -> Result<Settings, String> {
         .unwrap_or(DEFAULT_COLUMN_SLUG)
         .to_string();
 
-    // Absent, null or blank reads as unset; any other non-string is a typo
-    // and says so by name, rather than passing for unset.
-    let text = |key: &str| -> Result<Option<String>, String> {
-        match raw.and_then(|r| r.get(key)) {
-            None | Some(serde_json::Value::Null) => Ok(None),
-            Some(serde_json::Value::String(s)) => {
-                let s = s.trim();
-                Ok((!s.is_empty()).then(|| s.to_string()))
-            }
-            Some(other) => Err(format!(
-                "skills.mindfulness_spirit.{key} must be a string in \
-                 ~/.nullclaw/config.json, not {other}"
-            )),
-        }
-    };
-    // Half a pair is a typo, not a request for the default: running the
-    // checklist on a model nobody chose would pass silently.
-    let reviewer = match (text("checklist_provider")?, text("checklist_model")?) {
-        (Some(provider), Some(model)) => Some(ModelChoice { provider, model }),
-        (None, None) => None,
-        _ => {
-            return Err(
-                "skills.mindfulness_spirit.checklist_provider and checklist_model \
-                        must be set together in ~/.nullclaw/config.json"
-                    .to_string(),
-            )
-        }
-    };
+    let reviewer = model_pair(raw, "checklist_provider", "checklist_model")?;
+    let writer = model_pair(raw, "writer_provider", "writer_model")?;
 
     Ok(Settings {
         persona_slug,
@@ -128,5 +107,40 @@ pub fn settings_from(config: &serde_json::Value) -> Result<Settings, String> {
             .and_then(|v| v.as_str())
             .map(str::to_string),
         reviewer,
+        writer,
     })
+}
+
+/// A `--provider` / `--model` pair out of the section, or `None` when neither
+/// key is set. Shared by the checklist and writer pairs so the strictness
+/// cannot drift between them: absent, null or blank reads as unset; any other
+/// non-string is a typo and says so by name, rather than passing for unset;
+/// and half a pair is a typo, not a request for the default — running a pass
+/// on a model nobody chose would pass silently.
+fn model_pair(
+    raw: Option<&serde_json::Value>,
+    provider_key: &str,
+    model_key: &str,
+) -> Result<Option<ModelChoice>, String> {
+    let text = |key: &str| -> Result<Option<String>, String> {
+        match raw.and_then(|r| r.get(key)) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(serde_json::Value::String(s)) => {
+                let s = s.trim();
+                Ok((!s.is_empty()).then(|| s.to_string()))
+            }
+            Some(other) => Err(format!(
+                "skills.mindfulness_spirit.{key} must be a string in \
+                 ~/.nullclaw/config.json, not {other}"
+            )),
+        }
+    };
+    match (text(provider_key)?, text(model_key)?) {
+        (Some(provider), Some(model)) => Ok(Some(ModelChoice { provider, model })),
+        (None, None) => Ok(None),
+        _ => Err(format!(
+            "skills.mindfulness_spirit.{provider_key} and {model_key} \
+             must be set together in ~/.nullclaw/config.json"
+        )),
+    }
 }

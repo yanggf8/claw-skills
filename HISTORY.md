@@ -9,6 +9,37 @@ this file is only the record of what changed and why.
 
 ---
 
+## mindfulness-spirit + liko-finance-weekly: pin the writer model, keep the failure evidence (2026-12-11)
+
+nullclaw's default model had been moved between 2026-12-04 and 2026-12-08 (MiniMax-M3 → M4 →
+M3.1-Flash) and both writers followed it, because neither named a model. mindfulness-spirit's
+2026-12-11 cron run got a draft, but both reviews of it were rejected; re-running that day's
+prompt afterwards, Flash with tools timed out 3/3 (browsing, and leaking tool-call text to
+stdout) and Flash with `--no-tools` ran out of output tokens 3/3, while MiniMax-M3 succeeded
+every time in about 45 s. The draft was not saved, and the operator preview is only the first
+200 bytes of the last stderr line, so the first reviewer's failure reason was gone. liko did
+not fail that day; it was exposed to the same change. Both skills now take a
+`writer_provider`/`writer_model` pair under the same rules as their checklist pairs (one shared
+`model_pair` helper per crate): mindfulness passes `--no-tools` right after `--isolated` in
+every agent call, runs its writer (and the fallback reviewer behind a configured reviewer) on
+the pinned model, and saves each pass's raw stdout/stderr in the per-run work directory
+(`draft.md`, `writer.stderr`, `review-N.md` / `review-N.stderr` — on a timeout only the
+first 10,000 characters of each stream survive `clip`, so that case's evidence is
+truncated, not full raw output); `failure_reason` drops
+`info(` lines, joins the rest to one line and keeps the last 500 chars, each reviewer's full
+reason goes on its own earlier stderr line, and the final writer/checklist lines put the work
+directory first and cut each reason to its last bytes (110 for the writer, 55 per reviewer) so
+the line fits the 200-byte preview. liko's pinned writer — draft and repair alike — differs
+from the old `call_agent` call only by `--provider`/`--model` (no `--isolated`, no
+`--no-tools`), and only liko's writer call is unchanged when unset; mindfulness now always
+passes `--no-tools` and reports failures differently either way. Pinning by explicit
+`--provider`/`--model` also turns off nullclaw's own fallback chain for that call
+(`applyFallbackPolicy` clears `fallback_providers`/`model_fallbacks`): a pinned model that
+is down or rate-limited fails the pass with nothing behind it — for mindfulness that
+includes the last-resort reviewer, which is the same pinned writer model.
+
+---
+
 ## news: a three-character headline, and links a phone could not open (2026-11-17)
 
 Two operator reports on one day. First, the 2026-11-13 digest's 重大新聞 shipped `- 川普喊 [🔗]`

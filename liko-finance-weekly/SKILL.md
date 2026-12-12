@@ -44,7 +44,25 @@ Live weekly run (`--site-url` is required; the issue is read at
    at one that never existed.
 5. Ask the nullclaw agent to draft exactly one issue body in liko's voice,
    plus a one-line headline for the issue (between `BEGIN_ISSUE_TITLE` /
-   `END_ISSUE_TITLE`).
+   `END_ISSUE_TITLE`). When `skills.liko_finance_weekly.writer_provider` and
+   `writer_model` are both set in the same config, the draft **and** the
+   repair pass in step 7 run on that model (`nullclaw agent --provider …`
+   `--model …` — only those two flags are added to the usual call; no
+   `--isolated`, no `--no-tools`, because this writer may rely on tools and
+   memory). Unset, both passes use nullclaw's default model exactly as
+   before. The pair follows the reviewer pair's rules — both or neither,
+   null/blank is unset, a non-string is an error naming the key — and both
+   pairs are read once at start-up, so a bad value fails the run before
+   `prepare`, not after an issue exists. The run logs `writer: <p> / <m>` or
+   `writer: nullclaw default` beside the reviewer line. Pinning by explicit
+   `--provider`/`--model` also turns off nullclaw's own fallback chain for
+   that call (`applyFallbackPolicy` in `~/nullclaw/src/agent/cli.zig` clears
+   `fallback_providers` and `model_fallbacks` whenever an explicit model is
+   given): if the pinned writer is down or rate-limited, the draft fails and
+   nothing is published that week, rather than falling back to another model.
+   The `checklist_*` reviewer call is the same — there is no second model
+   behind the pinned reviewer within that call (the draft simply goes on
+   unreviewed, step 6).
 6. **Review (optional).** When `skills.liko_finance_weekly.checklist_provider`
    and `checklist_model` are both set in the nullclaw config (`$CLAW_CONFIG`,
    default `~/.nullclaw/config.json`), the draft — without the AI disclosure

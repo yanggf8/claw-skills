@@ -27,6 +27,9 @@ use mindfulness_spirit::personacore::{self, exit as pc_exit, CallFailed};
 use mindfulness_spirit::pipeline::{self, Draft};
 use mindfulness_spirit::prompt;
 
+/// One agent pass (writer or reviewer) as a boxed closure.
+type AgentFn = dyn Fn(&str) -> agent::Output;
+
 /// Where `prompts/` lives, relative to the published binary at
 /// `<skill>/bin/<name>`.
 fn skill_dir() -> PathBuf {
@@ -131,7 +134,13 @@ fn fix_signature(
 }
 
 fn write(settings: &Settings, dry_run: bool, out: &mut impl Write, err: &mut impl Write) -> i32 {
-    let items = material::collect(None, err);
+    // `MINDFULNESS_RSS_BASE` points the searches at a stub host instead of
+    // Google News; unset (production) the base is `None` and nothing changes.
+    // It exists so the binary-level writer tests can run offline.
+    let rss_base = std::env::var("MINDFULNESS_RSS_BASE")
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+    let items = material::collect(rss_base.as_deref(), err);
     if items.is_empty() {
         let _ = writeln!(err, "ERROR: No RSS results found.");
         return 1;
@@ -221,25 +230,51 @@ fn write(settings: &Settings, dry_run: bool, out: &mut impl Write, err: &mut imp
         return 0;
     }
 
+    // The writer runs on its pinned model when one is set, else nullclaw's
+    // default; behind a configured reviewer stands that same pinned model
+    // (see `pipeline::reviewer_chain`).
+    let _ = writeln!(
+        out,
+        "Writer: {}",
+        match &settings.writer {
+            Some(w) => format!("{}/{}", w.provider, w.model),
+            None => "default model".to_string(),
+        }
+    );
     if let Some(r) = &settings.reviewer {
+        let fallback = match &settings.writer {
+            Some(w) => format!("writer model {}/{}", w.provider, w.model),
+            None => "default model".to_string(),
+        };
         let _ = writeln!(
             out,
-            "Checklist reviewer: {}/{} (fallback: default model)",
+            "Checklist reviewer: {}/{} (fallback: {fallback})",
             r.provider, r.model
         );
     }
-    let configured = settings.reviewer.as_ref().map(pipeline::run_agent_on);
-    let mut reviewers: Vec<&dyn Fn(&str) -> agent::Output> = Vec::new();
-    if let Some(r) = &configured {
-        reviewers.push(r);
+    let write_fn: Box<AgentFn> = match &settings.writer {
+        Some(w) => Box::new(pipeline::run_agent_on(w.clone())),
+        None => Box::new(pipeline::run_agent),
+    };
+    let mut reviewer_fns: Vec<Box<AgentFn>> = Vec::new();
+    for choice in pipeline::reviewer_chain(settings.reviewer.as_ref(), settings.writer.as_ref()) {
+        reviewer_fns.push(match choice {
+            Some(c) => Box::new(pipeline::run_agent_on(c.clone())),
+            None => Box::new(pipeline::run_agent),
+        });
     }
-    reviewers.push(&pipeline::run_agent);
+    let reviewers: Vec<&AgentFn> = reviewer_fns.iter().map(|f| f.as_ref()).collect();
+    let work_for_record = work.clone();
+    let recorder = |name: &str, body: &str| -> Result<(), String> {
+        std::fs::write(work_for_record.join(name), body).map_err(|e| e.to_string())
+    };
     let draft = pipeline::write_and_review(
         &writer_prompt,
         &checklist_tmpl,
-        &pipeline::run_agent,
+        &*write_fn,
         &reviewers,
-        out,
+        &work,
+        &recorder,
         err,
     );
     let (body, validation_summary) = match draft {

@@ -30,19 +30,30 @@ impl Output {
     }
 
     /// The sentence that goes in front of an operator.
+    ///
+    /// nullclaw prints its `info(...)` timing lines first and the real error
+    /// LAST (`error: NoResponseContent`), so: drop the `info(` lines, join
+    /// what is left into one line, and keep the LAST 500 characters of it —
+    /// the first 500 were the timings, and the trailing error was the part
+    /// that got lost. Characters, not bytes: the text is CJK often enough
+    /// that a byte cut would split one.
     pub fn failure_reason(&self) -> String {
         if self.timed_out() {
             return format!("timed out after {}s", TIMEOUT.as_secs());
         }
-        let stderr = self.stderr.trim();
-        if stderr.is_empty() {
+        let kept: Vec<&str> = self
+            .stderr
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with("info("))
+            .collect();
+        if kept.is_empty() {
             format!("exit code {}", self.code)
         } else {
-            format!(
-                "exit code {}: {}",
-                self.code,
-                stderr.chars().take(500).collect::<String>()
-            )
+            let joined = kept.join(" ");
+            let extra = joined.chars().count().saturating_sub(500);
+            let tail: String = joined.chars().skip(extra).collect();
+            format!("exit code {}: {tail}", self.code)
         }
     }
 }
@@ -52,8 +63,17 @@ pub fn binary() -> std::path::PathBuf {
 }
 
 /// The `nullclaw agent` argv: the default model, or the one `choice` names.
+///
+/// `--no-tools` always, right after `--isolated`, for the writer and every
+/// reviewer: the material is already in the prompt. A model left free to
+/// browse spent its budget doing that (2026-12-11: three timeouts, and
+/// tool-call text leaked to stdout as if it were the draft).
 pub fn args(prompt: &str, choice: Option<&ModelChoice>) -> Vec<String> {
-    let mut a = vec!["agent".to_string(), "--isolated".to_string()];
+    let mut a = vec![
+        "agent".to_string(),
+        "--isolated".to_string(),
+        "--no-tools".to_string(),
+    ];
     if let Some(c) = choice {
         a.extend([
             "--provider".to_string(),
