@@ -25,6 +25,12 @@ pub mod exit {
 pub struct CallFailed {
     pub code: i32,
     pub args: Vec<String>,
+    /// What the failed call wrote to stdout. Captured for the publish
+    /// failure ledger; forwarding behaviour is unchanged (stderr always
+    /// forwarded, stdout only when `echo`).
+    pub stdout: String,
+    /// What the failed call wrote to stderr, diagnostics included.
+    pub stderr: String,
 }
 
 impl std::fmt::Display for CallFailed {
@@ -63,11 +69,13 @@ pub fn call(
             return Err(CallFailed {
                 code: 127,
                 args: owned,
+                stdout: String::new(),
+                stderr: format!("persona-core could not be run: {e}"),
             });
         }
     };
 
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     if !stderr.is_empty() {
         let _ = write!(err, "{stderr}");
     }
@@ -79,8 +87,14 @@ pub fn call(
     match output.status.code() {
         Some(0) => Ok(stdout),
         code => Err(CallFailed {
+            // Known limitation (ledger module docs): a signal-killed
+            // child (`code == None`) is conflated with exit 1 here.
+            // Reporting -1 instead would change this caller's exit
+            // propagation (`report`/`finish`), so it is left as-is.
             code: code.unwrap_or(1),
             args: owned,
+            stdout,
+            stderr,
         }),
     }
 }

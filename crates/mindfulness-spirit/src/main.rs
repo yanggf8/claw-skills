@@ -22,6 +22,7 @@ use claw_core::outcome::{finish, Finish};
 use mindfulness_spirit::agent;
 use mindfulness_spirit::cli::{self, Command, USAGE};
 use mindfulness_spirit::config::{self, Settings, HISTORY_LIMIT, SKILL_NAME};
+use mindfulness_spirit::ledger::{self, PublishOutcome};
 use mindfulness_spirit::material;
 use mindfulness_spirit::personacore::{self, exit as pc_exit, CallFailed};
 use mindfulness_spirit::pipeline::{self, Draft};
@@ -342,7 +343,11 @@ fn write(settings: &Settings, dry_run: bool, out: &mut impl Write, err: &mut imp
         return report(&e, err);
     }
 
-    if let Err(e) = personacore::call(
+    // Record the publish outcome in the local failure ledger (stage 0a;
+    // no ilogpipe call, no retry). Recording only ever warns — `report`
+    // below still owns the exit code and the hints, exactly as before.
+    let ledger_dir = skill_dir();
+    match personacore::call(
         &[
             "columns",
             "installments",
@@ -355,7 +360,33 @@ fn write(settings: &Settings, dry_run: bool, out: &mut impl Write, err: &mut imp
         out,
         err,
     ) {
-        return report(&e, err);
+        Ok(stdout) => {
+            ledger::record_publish(
+                &ledger_dir,
+                &settings.column_slug,
+                &id,
+                &PublishOutcome {
+                    exit: 0,
+                    stdout,
+                    stderr: String::new(),
+                },
+                err,
+            );
+        }
+        Err(e) => {
+            ledger::record_publish(
+                &ledger_dir,
+                &settings.column_slug,
+                &id,
+                &PublishOutcome {
+                    exit: e.code,
+                    stdout: e.stdout.clone(),
+                    stderr: e.stderr.clone(),
+                },
+                err,
+            );
+            return report(&e, err);
+        }
     }
     0
 }
