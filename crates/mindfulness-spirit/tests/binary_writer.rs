@@ -69,6 +69,18 @@ fn serve_feed() -> String {
 /// One full `write` of the real binary against fakes; returns
 /// (stdout, stderr, exit code, first spawned nullclaw argv as logged lines).
 fn run_pinned(config_section: &str) -> (String, String, i32, Vec<String>) {
+    let (stdout, stderr, code, call, ledger) = run_with_publish(config_section, "exit 0");
+    assert_eq!(ledger, "", "a clean publish leaves no ledger record");
+    (stdout, stderr, code, call)
+}
+
+/// As `run_pinned`, with `publish` as the shell the fake persona-core runs
+/// for `columns installments publish`. Also returns the failure ledger's
+/// text, empty when no ledger was written.
+fn run_with_publish(
+    config_section: &str,
+    publish: &str,
+) -> (String, String, i32, Vec<String>, String) {
     let root = std::env::temp_dir().join(format!(
         "mindfulness-binary-writer-{}-{}",
         std::process::id(),
@@ -118,12 +130,15 @@ fn run_pinned(config_section: &str) -> (String, String, i32, Vec<String>) {
     // Fake persona-core: prompt blocks, then prepare/update-body/publish.
     write_exe(
         &fakebin.join("persona-core"),
-        "#!/bin/sh\n\
-         case \"$*\" in\n\
-           *\"columns installments prepare\"*) printf '42\\n' ;;\n\
-           *) printf 'fake persona-core block\\n' ;;\n\
-         esac\n\
-         exit 0\n",
+        &format!(
+            "#!/bin/sh\n\
+             case \"$*\" in\n\
+               *\"columns installments prepare\"*) printf '42\\n' ;;\n\
+               *\"columns installments publish\"*) {publish} ;;\n\
+               *) printf 'fake persona-core block\\n' ;;\n\
+             esac\n\
+             exit 0\n"
+        ),
     );
 
     let nullclaw_cfg = home.join(".nullclaw/config.json");
@@ -155,8 +170,9 @@ fn run_pinned(config_section: &str) -> (String, String, i32, Vec<String>) {
         .take_while(|l| *l != "call-end")
         .map(str::to_string)
         .collect();
+    let ledger = std::fs::read_to_string(skill.join("publish-failures.jsonl")).unwrap_or_default();
     let _ = std::fs::remove_dir_all(&root);
-    (stdout, stderr, code, first_call)
+    (stdout, stderr, code, first_call, ledger)
 }
 
 fn arg_values(call: &[String]) -> Vec<String> {
@@ -199,4 +215,48 @@ fn without_a_writer_the_spawned_argv_carries_no_provider_or_model() {
     assert!(!args.iter().any(|a| a == "--provider"), "argv: {args:?}");
     assert!(!args.iter().any(|a| a == "--model"), "argv: {args:?}");
     assert!(!args.iter().any(|a| a == "pin-provider"), "argv: {args:?}");
+}
+
+/// The wiring in `main.rs`: a failed publish is recorded beside
+/// `status.json`, and the exit code, the forwarded error and the hint are
+/// what they were before the ledger existed.
+#[test]
+fn a_failed_publish_is_recorded_and_still_exits_with_its_own_code() {
+    let (stdout, stderr, code, _, ledger) = run_with_publish(
+        BASE,
+        "printf 'persona-core: transient: dev.to API returned HTTP 503\\n' >&2; exit 75",
+    );
+    assert_eq!(code, 75, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(
+        stderr.contains("persona-core: transient: dev.to API returned HTTP 503"),
+        "stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("HINT: transient dependency failure"),
+        "stderr: {stderr}"
+    );
+    assert_eq!(ledger.lines().count(), 1, "{ledger}");
+    let r: serde_json::Value = serde_json::from_str(ledger.trim()).unwrap();
+    assert_eq!(
+        r["operation_id"],
+        "columns:machine-and-cushion:installment:42"
+    );
+    assert_eq!(r["exit"], 75, "{r}");
+    assert_eq!(r["http_status"], 503, "{r}");
+    assert_eq!(r["stage"], "devto", "{r}");
+    assert_eq!(r["attempt_no"], 1, "{r}");
+}
+
+#[test]
+fn a_telegram_degraded_publish_is_recorded_and_still_succeeds() {
+    let (stdout, stderr, code, _, ledger) = run_with_publish(
+        BASE,
+        "printf 'published: 42\\ntelegram-degraded=Telegram API returned HTTP 502\\n'",
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stdout.contains("[skill-status:ok]"), "stdout: {stdout}");
+    assert_eq!(ledger.lines().count(), 1, "{ledger}");
+    let r: serde_json::Value = serde_json::from_str(ledger.trim()).unwrap();
+    assert_eq!(r["failure_class"], "telegram_degraded", "{r}");
+    assert_eq!(r["exit"], 0, "{r}");
 }
