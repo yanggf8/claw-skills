@@ -166,7 +166,9 @@ AI 段可以從 Google News RSS 改成直連媒體 feed，設計見
 - 切換：環境變數 `NEWS_AI_SOURCES`，每次 run 讀取。**未設或空字串 = `google`**，行為與之前逐位元組相同。
   `direct` = AI 段只讀直連 feed。其他值（打錯字）→ 告警 `news_ai_sources_invalid`，照常用 Google，
   marker 維持 `ok`（`degraded` 在 `retry_once` 下會重送整份 digest）。只影響預設 digest，自訂主題不讀它。
-  告警送到該 job 的 `--deliver-to`，所以只在要切換的 job 上設定，不要設成全機共用。
+  cron job 沒有單獨的環境變數，所以設在 `~/.nullclaw/.env`：news 每次 run 自己讀這個檔，不必重啟
+  nullclaw；刪掉那一行，下次 run 就退回 Google。所有跑預設 digest 的 job 會一起切換，告警送到各 job
+  自己的 `--deliver-to`，所以先確認這些 job 都送到 operator 的聊天室。
 - 來源清單是 operator 設定：`~/.nullclaw/news-ai-feeds.json`，程式不內建任何 feed。
   每個 feed 必填 `name`、`url`、`max_items`；選填 `kind: "techmeme"`（還原原媒體與原文連結）
   與 `naive_date_offset: "±HH:MM"`（日期不帶時區的 feed 用，例如 iThome 是 `+08:00`）。
