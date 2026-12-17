@@ -465,3 +465,16 @@ fn failure_reason_with_only_info_lines_is_just_the_exit_code() {
     assert_eq!(output(4, "").failure_reason(), "exit code 4");
     assert_eq!(output(5, "   \n\n").failure_reason(), "exit code 5");
 }
+
+/// 2026-12-17: the plan named a reporter by surname only and the writer
+/// model invented a wrong given name. Both shipped prompts must forbid it.
+#[test]
+fn the_shipped_prompts_forbid_inventing_names() {
+    let dir = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../mindfulness-spirit/prompts"
+    );
+    let read = |name: &str| std::fs::read_to_string(format!("{dir}/{name}")).unwrap();
+    assert!(read("writer.md.tmpl").contains("只給姓氏就只寫姓氏"));
+    assert!(read("checklist.md.tmpl").contains("不可新增原稿沒有的人名"));
+}
