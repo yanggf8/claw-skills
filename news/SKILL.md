@@ -310,9 +310,15 @@ through the real precheck path: `word_count=2195`, `truncated=false`, no paywall
 verdict `(Keep, None)`. The Atlantic serves a *crawler* the entire article and applies its
 wall to a *browser*, via a counter the fetcher never trips. The page's only `Sign In` /
 `Subscribe` strings are nav chrome, not the `subscribe to read` / `continue reading`
-wording `PAYWALL_MARKERS` looks for. So for any metered publisher the second tier is
-structurally blind, and adding the host is the only fix. That host list is hand-maintained
-and can only ever be updated after the fact.
+wording `PAYWALL_MARKERS` looks for. That host list is hand-maintained and can only ever be
+updated after the fact.
+
+**Since 2026-12-22 the body check also reads the page's own declaration**: a JSON-LD article
+node with `isAccessibleForFree: false` is `paywalled` without a list entry
+(`quality::declares_not_free`). A metered publisher that declares nothing still needs the list.
+And a replacement candidate whose page cannot be fetched is never offered as free:
+`theinformation.com` answers this fetcher 403, which is how it shipped as the "free" version of
+a Verge story on 2026-12-19.
 
 **Paywall free-replacement (double bullet)** — when a `title_only` (paywalled) item
 survives selection (i.e. it was the only coverage of its story), the skill searches Google

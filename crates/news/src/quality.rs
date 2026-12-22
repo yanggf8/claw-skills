@@ -544,6 +544,50 @@ fn strip_html_patterns() -> &'static (Regex, Regex, Regex, Regex) {
     })
 }
 
+/// Does the page itself declare that this article is not free to read?
+///
+/// Publishers mark a wall for search engines with schema.org JSON-LD, metered
+/// walls included, even when a crawler is served the whole text. That lives
+/// in a `<script>`, which [`strip_html`] removes, so it is read from the raw
+/// HTML.
+///
+/// Only the page's own article node counts (top level, an array, or
+/// `@graph`): a free page may carry a teaser for a paid story deeper in the
+/// tree. JSON that does not parse is no evidence either way.
+pub fn declares_not_free(html: &str) -> bool {
+    static LD_JSON: OnceLock<Regex> = OnceLock::new();
+    LD_JSON
+        .get_or_init(|| {
+            Regex::new(r"(?is)<script[^>]*application/ld\+json[^>]*>(.*?)</script>")
+                .expect("literal")
+        })
+        .captures_iter(html)
+        .filter_map(|c| serde_json::from_str::<serde_json::Value>(c[1].trim()).ok())
+        .any(|v| article_node_not_free(&v))
+}
+
+fn article_node_not_free(node: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    if let Value::Array(nodes) = node {
+        return nodes.iter().any(article_node_not_free);
+    }
+    let is_article = |t: &Value| {
+        t.as_str()
+            .is_some_and(|t| t.ends_with("Article") || t.ends_with("BlogPosting"))
+    };
+    let typed_article = match &node["@type"] {
+        Value::Array(types) => types.iter().any(is_article),
+        t => is_article(t),
+    };
+    let not_free = match &node["isAccessibleForFree"] {
+        Value::Bool(free) => !free,
+        // Seen as "False" and "false"; schema.org also allows its URL form.
+        Value::String(s) => s.trim().to_lowercase().rsplit('/').next() == Some("false"),
+        _ => false,
+    };
+    (typed_article && not_free) || node.get("@graph").is_some_and(article_node_not_free)
+}
+
 pub fn strip_html(html: &str) -> String {
     let (script, style, tags, spaces) = strip_html_patterns();
     let t = script.replace_all(html, " ");
@@ -570,7 +614,9 @@ pub fn fetch_article_text(url: &str, timeout: Duration) -> Article {
             let host = crate::feed::split_url(&final_url)
                 .map(|(h, _, _)| h)
                 .unwrap_or_default();
-            let truncated = host_is_paywall(&host) || text_has_paywall_marker(&text);
+            let truncated = host_is_paywall(&host)
+                || text_has_paywall_marker(&text)
+                || declares_not_free(&html);
             Article {
                 word_count: text.split_whitespace().count(),
                 final_url,
@@ -970,5 +1016,81 @@ mod tests {
             None,
         );
         assert_eq!((v.action, v.reason), (Action::Keep, Some("fetch_error")));
+    }
+
+    fn page(json_ld: &str) -> String {
+        format!(
+            "<html><head><script data-next-head=\"\" type=\"application/ld+json\">{json_ld}\
+             </script></head><body><p>The whole article.</p></body></html>"
+        )
+    }
+
+    #[test]
+    fn an_article_declared_not_free_is_a_paywall() {
+        // Shapes measured 2026-12-22: theverge (bool), vip.udn.com (string
+        // plus hasPart), and the array / @graph wrappers other CMSes emit.
+        for json in [
+            r#"{"@type":"NewsArticle","isAccessibleForFree":false}"#,
+            r#"{"@type":"NewsArticle","isAccessibleForFree":"False",
+                "hasPart":{"@type":"WebPageElement","isAccessibleForFree":"False"}}"#,
+            r#"[{"@type":"Organization"},{"@type":"Article","isAccessibleForFree":"false"}]"#,
+            r#"{"@graph":[{"@type":["Article","NewsArticle"],"isAccessibleForFree":false}]}"#,
+            r#"{"@type":"BlogPosting","isAccessibleForFree":"http://schema.org/False"}"#,
+        ] {
+            assert!(declares_not_free(&page(json)), "{json}");
+        }
+    }
+
+    #[test]
+    fn a_free_or_silent_page_is_not_a_paywall() {
+        for json in [
+            r#"{"@type":"NewsArticle","isAccessibleForFree":true}"#,
+            r#"{"@type":"NewsArticle","isAccessibleForFree":"True"}"#,
+            r#"{"@type":"NewsArticle","headline":"x"}"#,
+            // A paid teaser on a free page.
+            r#"{"@type":"NewsArticle","isAccessibleForFree":true,
+                "mentions":[{"@type":"NewsArticle","isAccessibleForFree":false}]}"#,
+            // Not an article.
+            r#"{"@type":"Event","isAccessibleForFree":false}"#,
+            r#"{"@type":"NewsArticle","isAccessibleForFree":false"#,
+        ] {
+            assert!(!declares_not_free(&page(json)), "{json}");
+        }
+        // Prose or ordinary script text is not a declaration.
+        assert!(!declares_not_free(
+            r#"<script>var x={"@type":"NewsArticle","isAccessibleForFree":false}</script>"#
+        ));
+    }
+
+    #[test]
+    fn a_fetched_page_that_declares_a_wall_is_headline_only() {
+        // End to end through the real fetch: an unlisted host serving the
+        // whole text, which the word probe alone calls readable.
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let body = page(r#"{"@type":"NewsArticle","isAccessibleForFree":"False"}"#);
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+            write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        let v = precheck_action(
+            "test-source",
+            "An ordinary headline",
+            "",
+            Some(&format!("http://{addr}/story/1")),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+            None,
+        );
+        server.join().unwrap();
+        assert_eq!((v.action, v.reason), (Action::TitleOnly, Some("paywalled")));
     }
 }

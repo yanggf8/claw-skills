@@ -75,7 +75,7 @@ fn article_stub() -> (String, mpsc::Receiver<String>) {
                     Ok(_) => {}
                 }
             }
-            let (status, body) = if target == "/story" {
+            let (status, body) = if target.starts_with("/story") {
                 (200, "<html><body><p>record revenue</p></body></html>")
             } else {
                 (418, "unscripted")
@@ -234,4 +234,18 @@ fn a_replacement_link_that_would_break_the_markdown_is_never_chosen() {
     }
     // A safe publisher URL is preferred to the search result's link.
     assert_eq!(chosen_link(&[(google, Some(good.clone()))]), (Some(good), 1));
+}
+
+#[test]
+fn a_candidate_whose_page_cannot_be_read_is_never_offered_as_free() {
+    // 2026-12-19: theinformation.com, not on the paywall list, answered 403.
+    // The main precheck keeps such an item, but "free" is a claim about the
+    // page, and nobody has read it. The stub answers 418 off `/story`.
+    let _home = Home::new();
+    let (base, _seen) = article_stub();
+    let walled = format!("{base}/walled");
+    let good = format!("{base}/story");
+    let item = |u: &String| (u.clone(), Some(u.clone()));
+    assert_eq!(chosen_link(&[item(&walled)]), (None, 0));
+    assert_eq!(chosen_link(&[item(&walled), item(&good)]), (Some(good), 1));
 }

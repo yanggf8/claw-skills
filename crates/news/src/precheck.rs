@@ -672,6 +672,12 @@ pub fn resolve_paywall_replacements_with(
             if matches!(verdict.action, Action::TitleOnly | Action::Drop) {
                 continue; // the candidate is itself paywalled, or junk
             }
+            // Its page answered with an error, so nobody has seen that it is
+            // readable. The main precheck keeps such an item because dropping
+            // it would lose the story; here the original already carries it.
+            if verdict.reason == Some("fetch_error") {
+                continue;
+            }
             // A resolved and *different* publisher is required. An unresolved
             // host cannot be confirmed distinct from the paywalled source, so
             // it is skipped rather than risk offering the same publisher's
