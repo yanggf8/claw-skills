@@ -69,7 +69,6 @@ Config schema auto-detected:
 | cct2 | Dual-LLM market sentiment analysis for configured tickers — pre-market and EOD reports |
 | cds-con | Report corporate credit-spread levels and how many stored observations sit below each — signal-only, deliberately unclassified (no status ladder) |
 | chipcon | Observe SMH semiconductor momentum via trend/relative-strength signals; signal-only observation report |
-| doughcon | Fetch PizzINT DOUGHCON level and deliver or record |
 | inflation-con | Judge whether inflation is genuinely persistent from FRED core-PCE / core-CPI / breakeven data — signal-only evidence packet |
 | liko-finance-weekly | Draft, validate, and publish the weekly liko-finance cross-border wealth signal stream |
 | mindfulness-spirit | 身心靈 × AI series — auto-draft, check, and publish columns via persona-core |

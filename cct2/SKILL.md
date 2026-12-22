@@ -65,8 +65,7 @@ which session the report belongs to.
 `--et-hour H` gates the run on the market-time hour and exits `ok` without
 delivering when it does not match. This is how an ET-pinned job survives DST:
 the scheduler fires on a fixed UTC expression, so each job is scheduled at
-**both** UTC hours the year can put it at and the wrong one skips. Same
-mechanism as doughcon.
+**both** UTC hours the year can put it at and the wrong one skips.
 
 ## Pre-market prediction journal
 

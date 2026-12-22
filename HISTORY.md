@@ -9,6 +9,20 @@ this file is only the record of what changed and why.
 
 ---
 
+## doughcon: retired (2026-12-22)
+
+pizzint.watch, its only source, answered 402 `DEPLOYMENT_DISABLED` on every path from
+2026-12-19 on, after its popularity index had already been null since 2026-09-26. The
+operator chose to retire the skill rather than wait for the site. Removed: the crate, the
+skill directory and its four cron jobs. Kept: the recorded levels in
+`~/.nullclaw/doughcon-history.log`. The source is in git history before this commit.
+
+`crates/doughcon/tests/cli.rs` also held the only end-to-end measurement that a skill's
+fetch bounds a hanging connect. That is not a doughcon rule, so it moved to
+`crates/stock/tests/timeout.rs`. Moving it showed that it had stopped measuring anything
+on this host: 203.0.113.1 is answered "unreachable" after about 4 s, so it passed with
+the wrapper removed too. The new test makes the connect hang on a full local listen queue.
+
 ## mindfulness-spirit + liko-finance-weekly: pin the writer model, keep the failure evidence (2026-12-11)
 
 nullclaw's default model had been moved between 2026-12-04 and 2026-12-08 (MiniMax-M3 → M4 →

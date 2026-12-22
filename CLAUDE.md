@@ -320,7 +320,6 @@ Delivery-then-classify was the shape that caused it, and this file used to presc
 | Impl | Skills | Evidence |
 |------|--------|----------|
 | **Fixed** | `weather` | The only skill with a *named* option-A helper: `orchestrate::chat_id_for_delivery` (`crates/weather/src/orchestrate.rs:66`) suppresses the chat id on `Failed`, so `deliver()` echoes to stdout only. **It is private to `weather`** — reusing it means lifting it, not calling it. |
-| **Still deliver-then-classify** | `doughcon` | `crates/doughcon/src/main.rs`: `deliver()` runs, *then* status is computed and `Finish::Marked` emitted. Not currently exploitable — its jobs are on `repair_policy = none` — but the shape is the defect, and a policy change re-arms it. |
 | **Sidesteps it** | `traffic` | Its degraded path exits before delivery; jobs are on `none` because no traffic failure is repaired by a retry. |
 | **Satisfies option A** | `news`, `cct2` | `news`: both hard-failure paths (`all_feeds_empty`, `ai_exhausted`) alert and exit 1 without delivering, and it never emits `degraded` — a section that falls back still ships as `ok`. One duplicate window remains: a long digest is sent as several chunks, so a failure on chunk 2 exits 1 with chunk 1 already delivered. `cct2` classifies before delivering inline. |
 
@@ -389,8 +388,8 @@ differential can see it: the difference is time, not bytes.
 Three things hold the property now, and they cover different failures:
 `claw-core`'s unit tests prove the wrapper bounds a hanging connect;
 `tools/lint-http.sh` proves every crate uses the wrapper; and
-`crates/doughcon/tests/cli.rs` measures one crate end to end, because a static
-check cannot see composition. That last one costs ~20s — the crate's own budget
+`crates/stock/tests/timeout.rs` measures one crate end to end, because a static
+check cannot see composition. That last one costs ~15s — the crate's own budget
 — and is worth it.
 
 ## Testing
@@ -436,7 +435,6 @@ Prior design context lives in `docs/specs/` — **browse it, do not rely on a li
 | `chipcon` | `--mode record`, `--deliver-to` | Yahoo Finance chart (SMH/QQQ/SOXX); observation-only report |
 | `weather` | `--location NAME` (repeatable) | CWA (Taiwan), HKO (HK) |
 | `traffic` | `--from`, `--to`, `--via` | TomTom Routing API |
-| `doughcon` | `--mode deliver\|record`, `--et-hour H` (DST gate) | PizzINT API |
 | `oilcon` | `--mode deliver\|record` | Yahoo Finance, Turso |
 | `inflation-con` | `--mode deliver\|record`, `--config` | FRED (core-PCE / core-CPI / breakeven) |
 | `cds-con` | `--mode deliver\|record` | Turso `credit_spreads` (written by `price cds fetch`) |

@@ -43,7 +43,7 @@ pub fn market_stamp(now: &Zoned) -> String {
 ///
 /// The scheduler fires on a fixed UTC expression, so a job pinned to an ET hour
 /// must be scheduled at **both** UTC hours the year can put it at and let the
-/// wrong one skip. Same shape as doughcon's `--et-hour`, for the same reason.
+/// wrong one skip.
 ///
 /// `None` means no gate was requested and the run always proceeds.
 #[derive(Debug, Clone, PartialEq, Eq)]

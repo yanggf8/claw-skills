@@ -2,7 +2,7 @@
 //!
 //! Thin binary: parse argv, load env, run orchestration, append advice +
 //! job-id footer, deliver, finish. Exit ownership lives here: a hard delivery
-//! failure must exit BEFORE markers (same rule as doughcon).
+//! failure must exit BEFORE markers.
 
 use std::io::Write;
 use std::time::Duration;
@@ -21,7 +21,7 @@ use weather::sources::cwa;
 
 /// Live HTTP sources. Production defaults apply when the env seams are unset.
 /// `HKO_BASE_URL` / `CWA_BASE_URL` / `OPEN_METEO_BASE_URL` redirect each source
-/// independently for the differential harness (same role as `DOUGHCON_BASE_URL`).
+/// independently for the differential harness.
 struct LiveSources {
     api_key: String,
     hko_base: Option<String>,
