@@ -4,6 +4,7 @@ mod support;
 
 use news::direct::{ConfigError, DirectReport};
 use news::guide::{
+    ask_reviewer, Reviewer,
     figures_supported, find_episode, load_config, numbered_fields, page_text,
     proven_fault, run_shadow_guide_with,
 };
@@ -42,9 +43,11 @@ const CHAPTERS: &str = "SECRET PROSE 999\n\n00:00 開場\n00:12 Acme 發表 Rock
 fn write_config(env: &Env, base: &str) {
     let cfg = serde_json::json!({
         "name": "主播", "feed_url": format!("{base}/channel"), "title_prefix": "AI 日報",
+        "channel_url": format!("{base}/videos"),
         "skip_chapters": ["開場", "結尾"],
         "search": [{"kind": "hn", "url": format!("{base}/hn/{{q}}")}],
-        "supplement_max": 1, "supplement_focus": "台灣"
+        "supplement_max": 1, "supplement_focus": "台灣",
+        "reviewer": {"command": "/nonexistent", "model": "m", "timeout_secs": 5}
     });
     std::fs::write(env.home.join(".nullclaw/news-ai-guide.json"), cfg.to_string()).unwrap();
 }
@@ -96,6 +99,7 @@ fn an_official_page_about_something_else_loses_to_the_page_naming_the_story() {
         "guide_match" => "1 | 2,3,1",
         "guide_write" => "1 | 筆記公開 | 共 222 篇",
         "guide_check" => "1 | OK",
+        "guide_review" => APPROVED,
         // Its only candidate was taken by the topic, so nobody asks for more.
         v => panic!("unexpected variant {v}"),
     }.into()));
@@ -127,10 +131,113 @@ fn a_supplement_page_retelling_a_topic_is_left_out() {
         "guide_write" if p.contains("立法院三讀") => "1 | 資安新法三讀 | 立法院已經通過",
         "guide_write" => "1 | 火箭上市 | 火箭已經推出",
         "guide_check" => "1 | OK",
+        "guide_review" => APPROVED,
         v => panic!("unexpected variant {v}"),
     }.into()));
     assert!(text.contains("/main)") && text.contains("/law)"), "{text}");
     assert!(!text.contains("/retold"), "{text}");
+}
+
+#[test]
+fn a_dead_feed_falls_back_to_the_channel_pages() {
+    let env = Env::new();
+    let watch = |title: &str, description: &str| ok(&format!(
+        r#"<script>{{"title":"chrome","videoDetails":{{"videoId":"x","title":{},"shortDescription":{}}},"publishDate":"2026-11-16T15:00:07-08:00"}}</script>"#,
+        serde_json::json!(title), serde_json::json!(description)));
+    let stub = Stub::start(|base| vec![
+        ("/channel", ok("<html>503</html>")),
+        ("/videos", ok(r#"{"videoId":"SHORT"},{"videoId":"SHORT"},{"videoId":"DAILY"}"#)),
+        ("/watch?v=SHORT", watch("AI 日報 11/17 #Shorts", "no chapters")),
+        ("/watch?v=DAILY", watch("AI 日報 11/17", CHAPTERS)),
+        ("/hn/Acme%20Rocket", ok(&format!(r#"{{"hits":[{{"title":"Acme Rocket","url":"{base}/rocket"}}]}}"#))),
+        ("/hn/Ghostware", ok(r#"{"hits":[]}"#)),
+        ("/rocket", ok(&article("Acme shipped Rocket with 3,000 engines"))),
+        ("/feed", ok(&fresh_rss(&[("立法院通過資安新法", &format!("{base}/law"), 2)]))),
+        ("/law", ok(&article("立法院三讀通過資安新法"))),
+    ]);
+    let (_, out, text) = run(&env, &stub, &answers);
+    assert_eq!(out, markers("ok"), "{text}");
+    assert!(text.contains("📺 主看：[AI 日報 11/17](https://www.youtube.com/watch?v=DAILY)"), "{text}");
+    assert!(text.contains("/rocket)"), "{text}");
+}
+
+const APPROVED: &str = "1 | OK\n2 | OK";
+
+/// Story 1 is the Acme topic, story 2 the one supplement.
+#[test]
+fn only_what_the_reviewer_approves_is_printed() {
+    let run_with = |verdicts: Option<&'static str>, readings: usize| {
+        let env = Env::new();
+        let stub = site(channel("AI 日報 11/17", PUBLISHED, CHAPTERS));
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let (_, out, text) = run(&env, &stub, &|v, p| match v {
+            "guide_review" => {
+                calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                assert!(p.contains("重點：搭載 3000 具引擎") && p.contains("3,000 engines"), "{p}");
+                verdicts.map(str::to_string)
+            }
+            _ => answers(v, p),
+        });
+        assert_eq!(calls.into_inner(), readings);
+        let audit = std::fs::read_to_string(path(&env).with_extension("audit.json")).unwrap();
+        (out, text, serde_json::from_str::<serde_json::Value>(&audit).unwrap())
+    };
+
+    let (out, text, audit) = run_with(Some("1 | NO | 3000 | 不對\n2 | OK"), 2);
+    assert_eq!(out, markers("ok"));
+    assert!(text.contains("*Acme 發表 Rocket & Co*\n[") && !text.contains("3000"), "{text}");
+    assert!(text.contains("立法院已經通過"), "{text}");
+    assert_eq!(audit[0]["review"][1]["sentence"], "搭載 3000 具引擎");
+    assert_eq!(audit[0]["review"][0]["notes"][1], "不對");
+
+    let (_, text, _) = run_with(Some("1 | PAGE | 另一件事\n2 | PAGE | 另一件事"), 1);
+    assert!(text.contains("Acme 發表 Rocket & Co：❌ 沒找到可靠來源"), "{text}");
+    assert!(text.contains("（今天沒有可用的補充）") && !text.contains("/rocket"), "{text}");
+
+    // No answer, or a story it skipped: nothing unreviewed is printed.
+    let (out, text, _) = run_with(None, 1);
+    assert_eq!(out, markers("degraded"));
+    assert!(text.contains("/rocket)") && !text.contains("3000") && !text.contains("立法院已經通過"), "{text}");
+    let (out, text, _) = run_with(Some("1 | OK"), 1);
+    assert_eq!(out, markers("degraded"));
+    assert!(text.contains("3000") && !text.contains("立法院已經通過"), "{text}");
+}
+
+#[test]
+fn what_the_reviewer_sends_back_is_rewritten_and_read_again() {
+    let env = Env::new();
+    let stub = site(channel("AI 日報 11/17", PUBLISHED, CHAPTERS));
+    let (_, out, text) = run(&env, &stub, &|v, p| Some(match v {
+        "guide_review" if p.contains("重點：搭載 3000 具引擎") => "1 | NO | 搭載 | 主詞不明\n2 | OK",
+        "guide_review" => {
+            assert!(p.contains("有 1 則") && p.contains("重點：火箭有 3000 具引擎"), "{p}");
+            "1 | OK"
+        }
+        "guide_write" if p.contains("重新確認後再寫：\n搭載：主詞不明") => "1 | Acme 出貨 | 火箭有 3000 具引擎",
+        _ => return answers(v, p),
+    }.into()));
+    assert_eq!(out, markers("ok"));
+    assert!(text.contains("*Acme 出貨*\n火箭有 3000 具引擎 ["), "{text}");
+    assert!(text.contains("立法院已經通過"), "{text}");
+}
+
+#[test]
+fn the_reviewer_reads_stdin_and_an_error_reply_is_no_answer() {
+    use std::os::unix::fs::PermissionsExt;
+    let env = Env::new();
+    let script = env.home.join("claude-stub");
+    let ask = |body: &str, prompt: &str| {
+        std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let r = Reviewer { command: script.display().to_string(), model: "m".into(), timeout_secs: 20 };
+        ask_reviewer(&r, prompt)
+    };
+    // Longer than one argument may be.
+    let long = "x".repeat(200_000);
+    let answer = ask(r#"n=$(wc -c); printf '{"is_error":false,"result":"%d %s"}' "$n" "$ANTHROPIC_API_KEY""#, &long);
+    assert_eq!(answer.as_deref(), Some("200000 "));
+    assert_eq!(ask(r#"cat >/dev/null; echo '{"is_error":true,"result":"limit reached"}'"#, "p"), None);
+    assert_eq!(ask("cat >/dev/null; echo nonsense", "p"), None);
 }
 
 fn path(env: &Env) -> std::path::PathBuf {
@@ -155,6 +262,7 @@ fn answers(variant: &str, prompt: &str) -> Option<String> {
         "guide_match" => "題目 1 | 1,2\n題目 2 | NONE",
         "guide_supplement" => "2,1",
         "guide_check" => "1 | OK",
+        "guide_review" => APPROVED,
         "guide_write" if prompt.contains("Acme") => "1 | Acme 火箭上市 | 搭載 3000 具引擎",
         "guide_write" if prompt.contains("工研院") => "1 | 評測出爐 | 共 12 個模型參加",
         "guide_write" => "1 | 資安新法三讀 | 立法院已經通過",

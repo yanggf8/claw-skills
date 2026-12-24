@@ -10,7 +10,7 @@ use crate::select::NumberedMap;
 use crate::trace::{clip_subprocess_text, log_trace};
 use claw_core::budget::monotonic_secs;
 use serde_json::json;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -210,12 +210,45 @@ fn run_agent_once(
                "prompt_chars": prompt.chars().count()}),
     );
 
+    let mut command = Command::new(agent_binary());
+    command
+        .args(["agent", "--isolated", "-m", prompt])
+        .env("NULLCLAW_AGENT_TIMING_TRACE", "1");
+    run_child(command, None, prompt, timeout_secs, variant, counts, numbered)
+}
+
+/// One Claude Code call on the operator's own login: no tools, no settings, no
+/// project files, so the pages in the prompt have nothing to act on. The
+/// prompt goes through stdin, because one argument is capped at 128 KiB.
+pub fn run_claude_once(command: &str, model: &str, prompt: &str, timeout_secs: u64, variant: &str) -> AgentResult {
+    log_trace("llm_agent_start", json!({"variant": variant, "timeout_secs": timeout_secs,
+        "model": model, "prompt_chars": prompt.chars().count()}));
+    let mut child = Command::new(command);
+    child
+        .args(["-p", "--safe-mode", "--tools", "", "--no-session-persistence"])
+        .args(["--output-format", "json", "--model", model])
+        // A key in the environment would be billed instead of the login.
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_AUTH_TOKEN");
+    run_child(child, Some(prompt.to_string()), prompt, timeout_secs, variant, &[], &NumberedMap::default())
+}
+
+fn run_child(
+    mut command: Command,
+    stdin: Option<String>,
+    prompt: &str,
+    timeout_secs: u64,
+    variant: &str,
+    counts: &[(String, usize)],
+    numbered: &NumberedMap,
+) -> AgentResult {
     let started = Instant::now();
+    if stdin.is_some() {
+        command.stdin(Stdio::piped());
+    }
     // Its own process group, so a timeout can kill everything the agent
     // started, not just the agent: see `kill_group`.
-    let spawned = Command::new(agent_binary())
-        .args(["agent", "--isolated", "-m", prompt])
-        .env("NULLCLAW_AGENT_TIMING_TRACE", "1")
+    let spawned = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0)
@@ -236,6 +269,14 @@ fn run_agent_once(
             };
         }
     };
+
+    // Not joined: a child that never reads ends this with a broken pipe when
+    // the deadline kills it.
+    if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        std::thread::spawn(move || {
+            let _ = pipe.write_all(text.as_bytes());
+        });
+    }
 
     // stdout and stderr are drained on their own threads. A pipe left unread
     // fills, the child blocks writing to it, and the wait below would time out

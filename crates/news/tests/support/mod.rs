@@ -282,7 +282,7 @@ fn serve(stream: TcpStream, routes: &HashMap<String, Route>, tx: &mpsc::Sender<S
     let _ = reader.read_exact(&mut body);
     let _ = tx.send(format!("{method} {target}"));
     let path = target.split('?').next().unwrap_or("");
-    let route = routes.get(path).cloned().unwrap_or(Route {
+    let route = routes.get(&target).or_else(|| routes.get(path)).cloned().unwrap_or(Route {
         status: 418,
         body: "unscripted".to_string(),
     });
