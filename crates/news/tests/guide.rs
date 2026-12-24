@@ -5,7 +5,7 @@ mod support;
 use news::direct::{ConfigError, DirectReport};
 use news::guide::{
     figures_supported, find_episode, load_config, numbered_fields, page_text,
-    run_shadow_guide_with,
+    proven_fault, run_shadow_guide_with,
 };
 use news::run::{FeedSource, LiveFeeds};
 use news::text::Item;
@@ -124,7 +124,7 @@ fn a_supplement_page_retelling_a_topic_is_left_out() {
         "guide_queries" => "1 | Acme Verified Rocket",
         "guide_match" => "1 | 1",
         "guide_supplement" => "1 | 1,2",
-        "guide_write" if p.contains("立法院") => "1 | 資安新法三讀 | 立法院已經通過",
+        "guide_write" if p.contains("立法院三讀") => "1 | 資安新法三讀 | 立法院已經通過",
         "guide_write" => "1 | 火箭上市 | 火箭已經推出",
         "guide_check" => "1 | OK",
         v => panic!("unexpected variant {v}"),
@@ -171,12 +171,16 @@ fn topics_carry_opened_sources_and_the_unfound_one_says_so() {
     assert_eq!((code, out), (0, markers("ok")), "{text}");
     let host = stub.base.trim_start_matches("http://");
     // The dead first candidate is skipped; the readable one is linked.
-    assert!(text.contains(&format!("1. ⭐ *Acme 火箭上市*：搭載 3000 具引擎 [{host}]({}/rocket)", stub.base)), "{text}");
+    assert!(text.contains(&format!("1. ⭐ *Acme 火箭上市*\n搭載 3000 具引擎 [{host}]({}/rocket)\n", stub.base)), "{text}");
     assert!(text.contains("2. Ghostware 上線：❌ 沒找到可靠來源"), "{text}");
     assert!(text.contains("📺 主看：[AI 日報 11/17｜大新聞](https://www.youtube.com/watch?v=DAILY)"), "{text}");
     // supplement_max is 1: one story, from our own feed.
     assert_eq!(text.split("我們的補充").nth(1).unwrap().matches("](http").count(), 1, "{text}");
     assert!(!text.contains("PROSE"));
+    let audit = std::fs::read_to_string(path(&env).with_extension("audit.json")).unwrap();
+    let audit: serde_json::Value = serde_json::from_str(&audit).unwrap();
+    assert_eq!(audit[0]["sentence"], "搭載 3000 具引擎");
+    assert!(audit[0]["source"].as_str().unwrap().contains("3,000 engines"), "{audit}");
 }
 
 #[test]
@@ -187,22 +191,84 @@ fn a_figure_the_page_does_not_have_drops_the_sentence_and_keeps_the_link() {
         "guide_write" if p.contains("Acme") => Some("1 | Acme 火箭上市 | 搭載 4000 具引擎".into()),
         _ => answers(v, p),
     });
-    assert!(text.contains("*Acme 火箭上市* ["), "{text}");
+    assert!(text.contains("*Acme 發表 Rocket & Co*\n["), "{text}");
     assert!(!text.contains("4000"), "{text}");
 }
 
 #[test]
 fn a_sentence_the_second_reading_does_not_confirm_is_dropped() {
-    for verdict in [Some("1 | NO".to_string()), None] {
+    for verdict in [Some("1 | NO | 3000 | 三百 | Acme shipped Rocket".to_string()), None] {
         let env = Env::new();
         let stub = site(channel("AI 日報 11/17", PUBLISHED, CHAPTERS));
         let (_, _, text) = run(&env, &stub, &|v, p| match v {
             "guide_check" => verdict.clone(),
             _ => answers(v, p),
         });
-        assert!(text.contains("*Acme 火箭上市* ["), "{text}");
+        assert!(text.contains("*Acme 發表 Rocket & Co*\n["), "{text}");
         assert!(!text.contains("3000"), "{text}");
     }
+}
+
+#[test]
+fn a_faulted_summary_is_rewritten_with_the_fault_and_never_edited() {
+    let env = Env::new();
+    let stub = site(channel("AI 日報 11/17", PUBLISHED, CHAPTERS));
+    let (_, _, text) = run(&env, &stub, &|v, p| Some(match v {
+        "guide_check" if p.contains("標題與重點：Acme 火箭上市。每季搭載") => "1 | NO | 每季 | 已經 | Acme shipped Rocket",
+        "guide_check" => "1 | OK",
+        "guide_write" if p.contains("重新確認後再寫：\n「每季」") => "1 | Acme 火箭上市 | 搭載 3000 具引擎",
+        "guide_write" if p.contains("Acme") => "1 | Acme 火箭上市 | 每季搭載 3000 具引擎",
+        _ => return answers(v, p),
+    }.into()));
+    assert!(text.contains("*Acme 火箭上市*\n搭載 3000 具引擎 ["), "{text}");
+}
+
+#[test]
+fn the_heading_is_checked_with_the_summary() {
+    let env = Env::new();
+    let stub = site(channel("AI 日報 11/17", PUBLISHED, CHAPTERS));
+    let (_, _, text) = run(&env, &stub, &|v, p| match v {
+        "guide_check" if p.contains("Acme") => Some("1 | NO | 火箭上市 | 火箭延期 | Acme shipped Rocket".into()),
+        _ => answers(v, p),
+    });
+    assert!(!text.contains("火箭上市"), "{text}");
+    assert!(text.contains("/rocket)"), "{text}");
+}
+
+#[test]
+fn one_dissenting_reading_does_not_sink_a_summary() {
+    let env = Env::new();
+    let stub = site(channel("AI 日報 11/17", PUBLISHED, CHAPTERS));
+    let first = std::sync::atomic::AtomicBool::new(true);
+    let (_, _, text) = run(&env, &stub, &|v, p| match v {
+        "guide_check" if p.contains("Acme") && first.swap(false, std::sync::atomic::Ordering::SeqCst) =>
+            Some("1 | NO | 搭載 | 出貨 | Acme shipped Rocket".into()),
+        _ => answers(v, p),
+    });
+    assert!(text.contains("搭載 3000 具引擎"), "{text}");
+}
+
+#[test]
+fn a_fault_needs_words_from_the_summary_and_proof_from_the_page() {
+    let page = "The auditor reviews  verified providers quarterly; 88 are probed.";
+    let check = |a: &str| {
+        let f: Vec<String> = a.split('|').map(str::to_string).collect();
+        proven_fault("每季稽核 88 家。", Some(&f), page)
+    };
+    assert_eq!(check("OK"), Some(None));
+    assert!(check("NO|88 家|通過驗證的供應商|reviews verified providers quarterly").unwrap().is_some());
+    assert!(check("NO|每季|不明|無").unwrap().is_some());
+    // Words not in the summary, or proof not on the page: nothing proven.
+    assert_eq!(check("NO|99 家|88 家|88 are probed"), Some(None));
+    assert_eq!(check("NO|88 家|90 家|ninety are probed"), Some(None));
+    // The quoted proof says the same thing.
+    let same: Vec<String> = ["NO", "檢測 88 家", "檢查", "也定期檢測88家供應商"].map(String::from).to_vec();
+    assert_eq!(proven_fault("檢測 88 家。", Some(&same), "該公司也定期檢測88家供應商"), Some(None));
+    // The correction says the same thing.
+    assert_eq!(check("NO|每季稽核 88 家|每季都稽核 88 家|reviews verified providers quarterly"), Some(None));
+    // Not an answer at all.
+    assert_eq!(check("NO"), None);
+    assert_eq!(proven_fault("x", None, page), None);
 }
 
 #[test]
@@ -267,6 +333,11 @@ fn figures_compare_without_separators() {
     assert!(figures_supported("增加 3000%", "jumped 3,000% since"));
     assert!(!figures_supported("增加 300%", "jumped 3,000% since"));
     assert!(figures_supported("沒有數字", ""));
+    assert!(figures_supported("約5.5億美元", "about $550 million"));
+    assert!(figures_supported("1億美元、90萬英鎊", "$100M in compute and £900,000"));
+    assert!(figures_supported("7500 億參數", "a 750-billion-parameter model"));
+    assert!(figures_supported("成立 2 年", "the two-year-old company"));
+    assert!(!figures_supported("約1千萬美元", "about $100 million over 1 year"));
     assert!(figures_supported("自12月1日起", "since Dec. 1"));
     assert!(figures_supported("自 12 月 1 日起", "since December 1"));
     assert!(!figures_supported("自12月1日起", "since Nov. 1"));

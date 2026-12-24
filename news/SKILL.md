@@ -209,10 +209,12 @@ AI 段改由一個外部每日影片領頭：影片連結 → 它的每個題目
 - 只用影片的標題、連結與章節標題當索引；說明文字、字幕、聲音都不進 prompt（作者要求勿作為生成素材）。
   每句重點只根據這次實際開啟的網頁寫。
 - 連結必須真的開得起來：打不開、付費牆、內文太短、搜尋結果超過 7 天的都不用；沒有就寫「❌ 沒找到可靠來源」。
-- 重點句的數字在網頁上找不到就刪掉那句，只留連結（trace `guide_sentence_dropped`）；
-  其餘再對照原文複核一次，沒確認的也刪（`guide_sentence_unconfirmed`）。
+- 每則標題與重點過兩關：數字必須在網頁上（`5.5億` 對得上 `$550 million`），再由兩次獨立複核（意見不同加第三次）投票。
+  複核必須指出錯字並引原文，只能找錯、不能改稿；沒過就帶著錯處重寫，最多三版，仍沒過只留連結
+  （trace `guide_summary_rejected`）。
 - 補充與影片題目重複者排除，也排除前兩天報過的。
-- 寫到 `~/.nullclaw/.news-shadow/<YYYY-MM-DD>-guide.md`。`degraded`＝影片 feed 讀不到、補充挑選失敗，或完全沒有內容。
+- 每題只附最好的一個連結（原始出處優先），重點兩句。
+- 寫到 `~/.nullclaw/.news-shadow/<YYYY-MM-DD>-guide.md`；旁邊的 `-guide.audit.json` 存每句與它依據的原文，供人工審稿。`degraded`＝影片 feed 讀不到、補充挑選失敗，或完全沒有內容。
 - 每題查了什麼、選了什麼：trace `guide_topic`；整次結果：`ai_guide_shadow`。
 
 ## Failure alerts (hard rule)
