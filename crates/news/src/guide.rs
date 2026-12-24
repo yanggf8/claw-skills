@@ -478,6 +478,8 @@ pub struct Page {
     pub full: String,
     /// The papers and repositories it links to.
     pub cites: Vec<String>,
+    /// The report that led here, for when this page turns out to be no use.
+    pub report: Option<Box<Page>>,
 }
 
 /// `og:description` plus the paragraphs, else the whole page's text.
@@ -536,7 +538,7 @@ fn open(it: &Item) -> Option<Page> {
     }
     let url = publisher_link(Some(&final_url)).unwrap_or(link).to_string();
     let full = format!("{text}\n{}", quality::strip_html(&html));
-    Some(Page { label: host_label(&url), url, text, full, cites: cited(&html) })
+    Some(Page { label: host_label(&url), url, text, full, cites: cited(&html), report: None })
 }
 
 /// Links to papers and repositories in a page, first mention first.
@@ -600,7 +602,10 @@ fn open_matching(picks: &[Item], topic: &str, terms: &HashSet<String>) -> Option
         return Some(page);
     }
     let original = original_of(&page.cites, topic, |url| open(&item("", url, "", "")));
-    Some(original.unwrap_or(page))
+    Some(match original {
+        Some(o) => Page { report: Some(Box::new(page)), ..o },
+        None => page,
+    })
 }
 
 /// The first of `cites` that carries every name and figure in `topic`.
@@ -943,8 +948,23 @@ fn faults_in(date: &str, summary: &str, page: &Page, ask: &Ask) -> Option<Vec<St
     }
 }
 
-fn stories(date: &str, topics: &[String], pages: Vec<Option<Page>>, stars: &[usize], ask: &Ask) -> Vec<Story> {
-    let written = parallel(topics.len(), |i| write_up(date, &topics[i], pages[i].as_ref()?, Vec::new(), ask));
+/// Each topic written up from its page, or from the report that led to it when
+/// the page does not cover the topic: a project's repository carries the names
+/// in a story without telling it.
+pub fn stories(date: &str, topics: &[String], mut pages: Vec<Option<Page>>, stars: &[usize], ask: &Ask) -> Vec<Story> {
+    let mut written = parallel(topics.len(), |i| write_up(date, &topics[i], pages[i].as_ref()?, Vec::new(), ask));
+    for (page, w) in pages.iter_mut().zip(&written) {
+        if w.is_none() {
+            *page = page.take().and_then(|p| p.report).map(|r| *r);
+        }
+    }
+    let again = parallel(topics.len(), |i| {
+        let page = pages[i].as_ref().filter(|_| written[i].is_none())?;
+        write_up(date, &topics[i], page, Vec::new(), ask)
+    });
+    for (w, a) in written.iter_mut().zip(again) {
+        *w = w.take().or(a);
+    }
     topics.iter().zip(pages).zip(written).enumerate().map(|(i, ((topic, page), w))| {
         let star = stars.contains(&(i + 1));
         let (topic, review) = (topic.clone(), Vec::new());
@@ -960,9 +980,10 @@ fn stories(date: &str, topics: &[String], pages: Vec<Option<Page>>, stars: &[usi
 ///
 /// A faulted story is written again with the fault named and read once more.
 /// What is still without a summary then is written by the reviewer itself; see
-/// `rescue`. One whose page is about something else loses the page, and a
-/// story without a verdict is not printed. Returns how many had none.
-fn review(date: &str, mut stories: Vec<&mut Story>, ask: &Ask) -> usize {
+/// `rescue`. One whose page is about something else goes back to the report
+/// that led there, or loses the page when there is none, and a story without a
+/// verdict is not printed. Returns how many had none.
+pub fn review(date: &str, mut stories: Vec<&mut Story>, ask: &Ask) -> usize {
     let mut due: Vec<&mut Story> =
         stories.iter_mut().map(|s| &mut **s).filter(|s| s.page.is_some()).collect();
     let mut unread = 0;
@@ -974,7 +995,7 @@ fn review(date: &str, mut stories: Vec<&mut Story>, ask: &Ask) -> usize {
         }
         let rewritten = parallel(faulted.len(), |i| {
             let (s, fault) = &faulted[i];
-            write_up(date, &s.topic, s.page.as_ref()?, vec![fault.clone()], ask)
+            write_up(date, &s.topic, s.page.as_ref()?, fault.iter().cloned().collect(), ask)
         });
         due = faulted.into_iter().zip(rewritten).filter_map(|((s, _), w)| {
             let (heading, Some(sentence)) = w? else { return None };
@@ -1003,7 +1024,7 @@ fn rescue(date: &str, stories: Vec<&mut Story>, ask: &Ask) -> usize {
     }
     let listed: Vec<String> = due.iter().enumerate().map(|(i, s)| {
         let faults: Vec<String> = s.review.iter()
-            .filter(|r| r["verdict"] == "NO")
+            .filter(|r| r["verdict"] == "NO" && r["url"].as_str() == s.page.as_ref().map(|p| p.url.as_str()))
             .map(|r| format!("- {}", r["notes"].as_array().into_iter().flatten()
                 .filter_map(Value::as_str).collect::<Vec<_>>().join("：")))
             .collect();
@@ -1040,9 +1061,10 @@ fn rescue(date: &str, stories: Vec<&mut Story>, ask: &Ask) -> usize {
     judge(date, due, ask).1
 }
 
-/// Put one reading of `due` into effect. Returns the faulted stories, each
-/// with its fault, and how many got no verdict.
-fn judge<'a>(date: &str, due: Vec<&'a mut Story>, ask: &Ask) -> (Vec<(&'a mut Story, String)>, usize) {
+/// Put one reading of `due` into effect. Returns the stories to write again,
+/// each with its fault unless it is the page that changed, and how many got no
+/// verdict.
+fn judge<'a>(date: &str, due: Vec<&'a mut Story>, ask: &Ask) -> (Vec<(&'a mut Story, Option<String>)>, usize) {
     let (mut faulted, mut unread) = (Vec::new(), 0);
     if due.is_empty() {
         return (faulted, unread);
@@ -1062,8 +1084,13 @@ fn judge<'a>(date: &str, due: Vec<&'a mut Story>, ask: &Ask) -> (Vec<(&'a mut St
         s.review.push(record);
         match verdict.as_deref() {
             Some("OK") => {}
-            Some("PAGE") => s.page = None,
-            Some(_) => faulted.push((s, fields.map(|f| f[1..].join("：")).unwrap_or_default())),
+            Some("PAGE") => {
+                s.page = s.page.take().and_then(|p| p.report).map(|r| *r);
+                if s.page.is_some() {
+                    faulted.push((s, None));
+                }
+            }
+            Some(_) => faulted.push((s, fields.map(|f| f[1..].join("：")))),
             None => unread += 1,
         }
     }

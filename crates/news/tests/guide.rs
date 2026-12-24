@@ -4,7 +4,7 @@ mod support;
 
 use news::direct::{ConfigError, DirectReport};
 use news::guide::{
-    ask_reviewer, cited, original_of, Page, Reviewer,
+    ask_reviewer, cited, original_of, review, stories, Page, Reviewer,
     figures_supported, find_episode, load_config, numbered_fields, page_text,
     proven_fault, reading_length, run_shadow_guide_with,
 };
@@ -236,13 +236,44 @@ fn a_second_hand_page_leads_to_the_original_it_links() {
 
     let open = |url: &str| {
         let full = if url.ends_with("35514") { "SIMON solves 98.4% of scenes" } else { "Eureka writes rewards" };
-        Some(Page { url: url.into(), label: String::new(), text: full.into(), full: full.into(), cites: vec![] })
+        Some(Page { url: url.into(), label: String::new(), text: full.into(), full: full.into(), cites: vec![], report: None })
     };
     let found = |topic| original_of(&cites, topic, open).map(|p| p.url);
     assert_eq!(found("論文 SIMON：教機器人").as_deref(), Some("https://arxiv.org/abs/2612.35514"));
     // It names SIMON but not the figure, so it is not this story's original.
     assert_eq!(found("SIMON 拿下 77 分"), None);
     assert_eq!(found("教機器人"), None);
+}
+
+#[test]
+fn an_original_that_does_not_tell_the_story_gives_way_to_the_report() {
+    let page = |url: &str, text: &str, report| Page {
+        url: url.into(), label: url.into(), text: text.into(), full: text.into(), cites: vec![], report };
+    // `repo` is what the writer makes of the original; returns the link kept.
+    let link = |repo: &'static str, report: &'static str| {
+        let news = page("news", "The Violet phone costs 99 dollars", None);
+        let pages = vec![Some(page("repo", "VioletOS build steps", Some(Box::new(news))))];
+        let ask = move |v: &str, p: &str| Some(match v {
+            "guide_write" if p.contains("VioletOS") => repo,
+            "guide_write" => {
+                assert!(!p.contains("上一版"), "nothing was wrong with this page yet: {p}");
+                report
+            }
+            "guide_check" => "1 | OK",
+            "guide_review" if p.contains("VioletOS") => "1 | PAGE | 只有編譯步驟",
+            "guide_review" => "1 | OK",
+            v => panic!("unexpected variant {v}"),
+        }.to_string());
+        let mut found = stories("2026-12-24", &["Violet 手機".into()], pages, &[], &ask);
+        assert_eq!(review("2026-12-24", found.iter_mut().collect(), &ask), 0);
+        let s = found.remove(0);
+        (s.page.map(|p| p.url), s.sentence)
+    };
+    let told = "1 | Violet 手機 | 這支手機賣 99 美元";
+    let kept = (Some("news".to_string()), Some("這支手機賣 99 美元".to_string()));
+    assert_eq!(link("1 | NO", told), kept, "refused by the writer");
+    assert_eq!(link("1 | 編譯步驟 | 說明如何編譯", told), kept, "refused by the reviewer");
+    assert_eq!(link("1 | NO", "1 | NO"), (None, None), "neither tells it");
 }
 
 #[test]
