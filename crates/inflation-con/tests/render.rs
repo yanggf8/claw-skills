@@ -182,7 +182,7 @@ fn message_carries_signal_only_and_red_review_lines() {
         "exact SIGNAL-ONLY line: {m}"
     );
     assert!(
-        m.contains("RED = 進入 review（是否加通膨對沖？IEF gate？），由人決定並記 decision add。"),
+        m.contains("RED = 進入 review（是否加通膨對沖？第 5 槽是否重新檢視，決策 #43？），由人決定並記 decision add。"),
         "exact RED review line: {m}"
     );
 }

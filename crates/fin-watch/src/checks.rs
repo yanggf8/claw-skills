@@ -1,6 +1,8 @@
 //! Pure evaluation: fetched data in, checks and context lines out.
 
-use inflation_con::analysis::{classify, Obs, Series, Status};
+use inflation_con::analysis::{annualized, classify, Obs, Series, Status};
+use inflation_con::braking::{rule_math, RULE_BP};
+use inflation_con::render::fmt_pct;
 use market_fetch::yahoo::PriceQuote;
 
 use crate::config::Config;
@@ -172,6 +174,29 @@ pub fn inflation(
         text: format!("inflation-con {name}（門檻 YELLOW／RED）"),
         date: d.core_pce_day,
     })
+}
+
+/// The figures behind the inflation-con level, by that crate's own arithmetic.
+/// Rounded only here; `classify` judges the unrounded values.
+pub fn pace(name: &str, rows: &Fetched<Obs>) -> Result<String, String> {
+    let rows = rows.as_ref().map_err(Clone::clone)?;
+    let (Some(m3), Some(m6), Some(last)) = (annualized(rows, 3), annualized(rows, 6), rows.last()) else {
+        return Err("月數不足".into());
+    };
+    Ok(format!(
+        "{name} 年化 3 個月 {}、6 個月 {}｜{}",
+        fmt_pct(Some(m3)), fmt_pct(Some(m6)), last.day.get(..7).unwrap_or(&last.day)
+    ))
+}
+
+/// FEDFUNDS now against six months earlier, beside the reference line. The
+/// reader compares the two; no verdict is printed.
+pub fn fed_funds(rows: &Fetched<Obs>) -> Result<String, String> {
+    let r = rule_math(rows.as_ref().map_err(Clone::clone)?).ok_or("月數不足")?;
+    Ok(format!(
+        "FEDFUNDS 六個月變化 {:+}bp（參考線 +{RULE_BP}bp；{} {:.2}% → {} {:.2}%）｜{}",
+        r.rise_bp, r.earlier_month, r.earlier, r.latest_month, r.latest, r.latest_month
+    ))
 }
 
 /// Month-over-month %, only between adjacent months. 2025-10 was never

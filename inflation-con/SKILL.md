@@ -8,7 +8,7 @@ always: true
 
 Monitor whether inflation is **genuinely persistent** — a confirmed
 inflation-up regime, not a single hot print — so a portfolio review (add an
-inflation hedge? revisit the IEF duration gate, decision #14?) is triggered by
+inflation hedge? re-review the unfilled fifth slot, decision #43?) is triggered by
 evidence, not a hunch. This skill is **signal-only**: it classifies evidence
 and emits a regime label; it never trades, never prescribes an action, and
 never edits portfolio state.
@@ -155,9 +155,9 @@ for `skill_contract` verification.
 **The monitor may classify evidence; it may NOT prescribe portfolio action.**
 
 Allowed: `status = RED`, `regime = inflation-up confirmed`, "core PCE 3m/6m
-confirms persistent pressure", "manual review: IEF gate / inflation-hedge gap".
+confirms persistent pressure", "manual review: fifth slot (decision #43) / inflation-hedge gap".
 
-Forbidden: "buy gold", "un-gate IEF", "allocate 10% to commodities", any
+Forbidden: "buy gold", "fill the fifth slot", "allocate 10% to commodities", any
 shares/dollars/target, any automatic plan-status change, any logic asserting a
 plan condition is satisfied. The human decides, records a `finance-cli
 decision add`, and verifies broker state.

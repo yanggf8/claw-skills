@@ -21,7 +21,7 @@ FOMC 立場 (manual)：restrictive
 - 能源價格是否推高 headline 但 core 未跟進（headline 只是 context）
 
 SIGNAL-ONLY：這是通膨『確認證據』分級，不是交易指令。
-RED = 進入 review（是否加通膨對沖？IEF gate？），由人決定並記 decision add。
+RED = 進入 review（是否加通膨對沖？第 5 槽是否重新檢視，決策 #43？），由人決定並記 decision add。
 ===END===
 ===DIAG===
 core_pce=PCEPILFE rows=809 last=('2026-05-01', 130.082)
@@ -60,7 +60,7 @@ FOMC 立場 (manual)：restrictive
 - 能源價格是否推高 headline 但 core 未跟進（headline 只是 context）
 
 SIGNAL-ONLY：這是通膨『確認證據』分級，不是交易指令。
-RED = 進入 review（是否加通膨對沖？IEF gate？），由人決定並記 decision add。
+RED = 進入 review（是否加通膨對沖？第 5 槽是否重新檢視，決策 #43？），由人決定並記 decision add。
 ===END===
 ===DIAG===
 core_pce=PCEPILFE rows=809 last=('2026-05-01', 130.082)

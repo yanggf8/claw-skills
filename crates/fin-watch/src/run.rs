@@ -59,8 +59,9 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
-pub const FRED_SERIES: [&str; 8] = [
+pub const FRED_SERIES: [&str; 9] = [
     "PCEPILFE", "CPILFESL", "CPIAUCSL", "CPIENGSL", "CUSR0000SASLE", "T10YIE", "DGS10", "DFEDTARU",
+    "FEDFUNDS",
 ];
 
 struct Report {
@@ -141,6 +142,9 @@ fn gather(cfg: &Config, env: &Env, io: &Io, today: &str) -> Report {
     if let Ok(b) = &book {
         ctx("持股", Ok(format!("比重用最新股價計算，股數與現金來自 {} 的持股紀錄", b.captured)));
     }
+    ctx("核心 PCE 年化", checks::pace("核心 PCE", &fred["PCEPILFE"]));
+    ctx("核心 CPI 年化", checks::pace("核心 CPI", &fred["CPILFESL"]));
+    ctx("FEDFUNDS", checks::fed_funds(&fred["FEDFUNDS"]));
     for (label, sym) in &context {
         let rows = quote(sym);
         ctx(label, checks::last_quote(&rows, today, age).and_then(|q| {

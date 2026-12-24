@@ -33,7 +33,11 @@ reports facts and never says buy, sell or rebalance.
 | inflation-con | YELLOW or RED | that crate's own `classify`, with its `policy_stance` |
 | Oil to core | core CPI m/m rose two prints running (at 0.1) and energy CPI is above six months earlier | FRED `CPILFESL`, `CPIENGSL` |
 
-The last one says the pattern is present, not that oil caused it.
+The weekly digest also prints, as context without a verdict, core PCE and core
+CPI annualized over three and six months and the six-month FEDFUNDS change
+beside its +100bp reference line, all computed by the inflation-con crate.
+
+The last check says the pattern is present, not that oil caused it.
 
 ## Alert state
 

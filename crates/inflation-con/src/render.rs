@@ -128,7 +128,7 @@ pub fn format_message(
     lines.push(String::new());
     lines.push("SIGNAL-ONLY：這是通膨『確認證據』分級，不是交易指令。".into());
     lines.push(
-        "RED = 進入 review（是否加通膨對沖？IEF gate？），由人決定並記 decision add。".into(),
+        "RED = 進入 review（是否加通膨對沖？第 5 槽是否重新檢視，決策 #43？），由人決定並記 decision add。".into(),
     );
     (lines.join("\n"), skill_status)
 }

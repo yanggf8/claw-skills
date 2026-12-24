@@ -91,6 +91,36 @@ fn an_alert_is_sent_once_across_runs() {
 }
 
 #[test]
+fn the_weekly_digest_carries_the_inflation_and_fed_figures() {
+    let h = Home::new("pace");
+    let funds = |id: &str| match id {
+        "FEDFUNDS" => Ok((5..=11).map(|m| Obs {
+            day: format!("2026-{m:02}-01"),
+            value: if m == 5 { 3.63 } else { 4.89 },
+        }).collect()),
+        // Flat, then +1% in the last month: x4 a year over three, x2 over six.
+        "PCEPILFE" => Ok((1..=11).map(|m| Obs {
+            day: format!("2026-{m:02}-01"),
+            value: if m == 11 { 101.0 } else { 100.0 },
+        }).collect()),
+        _ => fred(id),
+    };
+    let w = go(&h, &WEEKLY, true, &funds, Ok(BOOK), &yahoo);
+    let text = &w.sent[0];
+    assert!(text.contains("核心 PCE 年化 3 個月 +4.06%、6 個月 +2.01%｜2026-11"), "{text}");
+    assert!(text.contains("核心 CPI 年化 3 個月 +1.20%、6 個月 +1.20%｜2026-11"), "{text}");
+    assert!(text.contains("FEDFUNDS 六個月變化 +126bp（參考線 +100bp；2026-05 3.63% → 2026-11 4.89%）"), "{text}");
+    // Figures only, and only in the digest.
+    assert!(text.contains("【參考】") && text.split("【參考】").nth(1).unwrap().contains("FEDFUNDS"), "{text}");
+    let a = go(&h, &ALERT, true, &funds, Ok(BOOK), &yahoo);
+    assert!(!a.sent[0].contains("FEDFUNDS") && !a.sent[0].contains("年化"), "{}", a.sent[0]);
+
+    let down = |id: &str| if id == "FEDFUNDS" { Err("down".into()) } else { fred(id) };
+    let w = go(&h, &WEEKLY, true, &down, Ok(BOOK), &yahoo);
+    assert!(w.sent[0].contains("FEDFUNDS：down") && w.out.contains("[skill-status:degraded]"), "{}", w.sent[0]);
+}
+
+#[test]
 fn a_failed_send_is_announced_again_next_time() {
     let h = Home::new("resend");
     let a = go(&h, &ALERT, false, &fred, Ok(BOOK), &yahoo);
