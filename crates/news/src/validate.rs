@@ -7,6 +7,10 @@
 
 use std::collections::HashSet;
 
+use serde_json::json;
+
+use crate::trace::log_trace;
+
 /// The "nothing relevant today" sentinel, and its body without the bullet dash.
 ///
 /// One definition, because three gates key off it: [`news_bullet_lines`] and
@@ -150,6 +154,36 @@ pub fn content_lines(summary: &str) -> Vec<&str> {
             !body.contains(NO_NEWS_BODY) && !body.starts_with("...")
         })
         .collect()
+}
+
+/// What a bold heading says when the model turns from the list to its reasons.
+const NOTE_WORDS: [&str; 11] = [
+    "說明", "附註", "備註", "註記", "內部參考", "未選", "未入選", "不選", "排除", "篩選", "理由",
+];
+
+/// A model's reply without the notes it appended to its picks.
+///
+/// On 2026-12-24 a tech section ended in 「**補一句說明（供你內部參考…）：**」 and
+/// two marked bullets on why those stories were left out. A bold line is
+/// framing to [`content_lines`] and the bullets carried valid markers, so every
+/// gate passed and the rejects were printed as news. From such a heading on,
+/// the reply is dropped; a heading before the first pick, or one that only
+/// names a topic, is left alone.
+pub fn without_notes(reply: &str) -> String {
+    let lines: Vec<&str> = reply.trim().lines().collect();
+    let is_note = |l: &&str| {
+        let s = l.trim();
+        s.starts_with("**") && s.ends_with("**") && NOTE_WORDS.iter().any(|w| s.contains(w))
+    };
+    let first_pick = lines.iter().position(|l| leading_marker(l).is_some());
+    let Some(cut) = first_pick.and_then(|p| lines[p..].iter().position(is_note).map(|n| p + n)) else {
+        return reply.trim().to_string();
+    };
+    log_trace("section_notes_dropped", json!({"notes": lines[cut..].iter().take(5).collect::<Vec<_>>()}));
+    let end = lines[..cut].iter()
+        .rposition(|l| !l.trim().is_empty() && !RULES.contains(&l.trim()))
+        .map_or(0, |i| i + 1);
+    lines[..end].join("\n")
 }
 
 /// Decoration a model wraps the sentinel in — quotes, bullets, a full stop.

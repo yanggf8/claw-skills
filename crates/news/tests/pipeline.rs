@@ -227,6 +227,21 @@ fn hints_can_be_switched_off_without_touching_the_rest_of_the_prompt() {
 }
 
 #[test]
+fn notes_the_model_appends_to_its_picks_are_not_printed_as_news() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let env = Env::new();
+    env.reply_default("- #1 美半導體危機影響台積電美光三星\n- #2 記憶體股技術性熊市\n- #4 輝達選擇權爆量押多\n\n---\n\n\
+**補一句說明（供你內部參考，不影響上面格式）：**\n\n- #3 與 #2 是同一則報導，來源重複，兩則皆不選。");
+    let (lines, used_fallback) =
+        summarize_default_section("tech", &items(&TECH_FIXTURE), DATE, &LinkMap::default(), &new_cache());
+    assert!(!used_fallback);
+    let text = lines.join("\n");
+    assert_eq!(text.matches("- ").count(), 3, "{text}");
+    assert!(!text.contains("說明") && !text.contains("不選") && !text.contains("---"), "{text}");
+    assert!(env.first("section_notes_dropped").is_some());
+}
+
+#[test]
 fn the_collapse_runs_before_the_precheck_and_the_precheck_only_sees_survivors() {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let env = Env::new();

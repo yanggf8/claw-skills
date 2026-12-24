@@ -483,3 +483,17 @@ fn only_latin_words_before_the_first_cjk_count_toward_the_allowance() {
         "- #1 CrowdStrike Holdings Inc（CRWD）宣布與 Google Cloud 及 AWS 擴大合作"
     ));
 }
+
+// ── notes appended to the picks ──────────────────────────────────────────────
+
+#[test]
+fn only_a_note_heading_after_the_first_pick_ends_the_reply() {
+    assert_eq!(without_notes("- #1 甲\n- #2 乙\n\n**未選理由**\n- #3 重複\n"), "- #1 甲\n- #2 乙");
+    for kept in [
+        "**選取說明**\n- #1 甲\n- #2 乙",
+        "- #1 甲\n\n**半導體**\n- #2 乙",
+        "- #1 央行說明利率決策\n- #2 乙",
+    ] {
+        assert_eq!(without_notes(kept), kept);
+    }
+}

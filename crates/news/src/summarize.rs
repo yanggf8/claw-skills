@@ -32,7 +32,7 @@ use crate::trace::{clip_subprocess_text, log_trace, sample_nonempty_lines};
 use crate::validate::{
     count_cjk, has_cjk_2_in_head, is_no_news_answer, language_ok, language_stats, leading_marker,
     leading_marker_ids, leading_marker_span, line_tokens_covered, marker_stats, neutralize_markdown,
-    news_bullet_lines, shape_ok,
+    news_bullet_lines, shape_ok, without_notes,
 };
 use serde_json::json;
 use std::collections::{BTreeMap, HashSet};
@@ -173,7 +173,7 @@ fn reformat_retry(
         numbered,
     )?;
     let known = known_ids(numbered);
-    let reply = result.stdout.trim().to_string();
+    let reply = without_notes(&result.stdout);
     let (marked, total) = marker_stats(&reply, &known);
     let accepted =
         result.returncode == 0 && total != 0 && marked == total && shape_ok(&reply, &known);
@@ -604,7 +604,7 @@ pub fn summarize_default_section(
         &counts,
         &numbered,
     );
-    let summary = result.stdout.trim().to_string();
+    let summary = without_notes(&result.stdout);
     let known = known_ids(&numbered);
 
     if summary.is_empty() {
@@ -847,7 +847,7 @@ pub fn run_ai_substage_for(
         &counts,
         &numbered,
     );
-    let summary = result.stdout.trim().to_string();
+    let summary = without_notes(&result.stdout);
 
     if result.timed_out() {
         return Err(format!("timeout after {AI_SUBSTAGE_TIMEOUT_SECS}s"));
@@ -1219,7 +1219,7 @@ pub fn run_custom_topic(
         &counts,
         &numbered,
     );
-    let summary = result.stdout.trim().to_string();
+    let summary = without_notes(&result.stdout);
 
     if result.timed_out() {
         return Err(format!("timeout after {AI_SUBSTAGE_TIMEOUT_SECS}s"));
