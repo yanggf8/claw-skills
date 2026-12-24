@@ -4,9 +4,9 @@ mod support;
 
 use news::direct::{ConfigError, DirectReport};
 use news::guide::{
-    ask_reviewer, Reviewer,
+    ask_reviewer, cited, original_of, Page, Reviewer,
     figures_supported, find_episode, load_config, numbered_fields, page_text,
-    proven_fault, run_shadow_guide_with,
+    proven_fault, reading_length, run_shadow_guide_with,
 };
 use news::run::{FeedSource, LiveFeeds};
 use news::text::Item;
@@ -201,6 +201,61 @@ fn only_what_the_reviewer_approves_is_printed() {
     let (out, text, _) = run_with(Some("1 | OK"), 1);
     assert_eq!(out, markers("degraded"));
     assert!(text.contains("3000") && !text.contains("立法院已經通過"), "{text}");
+}
+
+#[test]
+fn a_paper_is_searched_by_its_name_and_beats_the_second_hand_site() {
+    let env = Env::new();
+    let episode = channel("AI 日報 11/17", PUBLISHED, "00:12 論文 SIMON：教機器人");
+    let now = jiff::Timestamp::now();
+    let stub = Stub::start(|base| vec![
+        ("/channel", ok(&episode)),
+        // Only the bare name finds it; "SIMON robots" does not.
+        ("/hn/SIMON%20robots", ok(r#"{"hits":[]}"#)),
+        ("/hn/SIMON", ok(&format!(
+            r#"{{"hits":[{{"title":"SIMON robots","url":"{base}/simon","created_at":"{now}"}}]}}"#))),
+        ("/simon", ok(&article("SIMON writes robot motion programs"))),
+        ("/feed", ok(&fresh_rss(&[]))),
+    ]);
+    let (_, _, text) = run(&env, &stub, &|v, _| Some(match v {
+        "guide_queries" => "1 | SIMON paper robots",
+        "guide_match" => "1 | 1",
+        "guide_write" => "1 | 機器人論文 | 程式會寫動作",
+        "guide_check" => "1 | OK",
+        "guide_review" => APPROVED,
+        v => panic!("unexpected variant {v}"),
+    }.into()));
+    assert!(text.contains("/simon)"), "{text}");
+}
+
+#[test]
+fn a_second_hand_page_leads_to_the_original_it_links() {
+    let cites = cited(r#"<a href="https://arxiv.org/abs/2310.12931v2">Eureka</a> <a href="https://arxiv.org/pdf/2612.35514">p</a>
+<a href="https://github.com/acme/rocket.">r</a> <a href="https://github.com/login">l</a> <a href="https://arxiv.org/abs/2612.35514">again</a>"#);
+    assert_eq!(cites, ["https://arxiv.org/abs/2310.12931", "https://arxiv.org/abs/2612.35514", "https://github.com/acme/rocket"]);
+
+    let open = |url: &str| {
+        let full = if url.ends_with("35514") { "SIMON solves 98.4% of scenes" } else { "Eureka writes rewards" };
+        Some(Page { url: url.into(), label: String::new(), text: full.into(), full: full.into(), cites: vec![] })
+    };
+    let found = |topic| original_of(&cites, topic, open).map(|p| p.url);
+    assert_eq!(found("論文 SIMON：教機器人").as_deref(), Some("https://arxiv.org/abs/2612.35514"));
+    // It names SIMON but not the figure, so it is not this story's original.
+    assert_eq!(found("SIMON 拿下 77 分"), None);
+    assert_eq!(found("教機器人"), None);
+}
+
+#[test]
+fn a_summary_that_runs_long_is_sent_back() {
+    assert_eq!(reading_length("記憶體降到 23.19 GiB，快 1.55 倍"), 10);
+    let env = Env::new();
+    let stub = site(channel("AI 日報 11/17", PUBLISHED, CHAPTERS));
+    let (_, _, text) = run(&env, &stub, &|v, p| match v {
+        "guide_write" if p.contains("重點有 131 字") => answers(v, p),
+        "guide_write" if p.contains("Acme") => Some(format!("1 | Acme 火箭上市 | {}", "長".repeat(131))),
+        _ => answers(v, p),
+    });
+    assert!(text.contains("搭載 3000 具引擎") && !text.contains("長長"), "{text}");
 }
 
 #[test]
