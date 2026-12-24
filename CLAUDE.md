@@ -410,7 +410,7 @@ The suites that look like they would need something — the differentials, the
 sanitizer corpus, the delivery and pipeline tests — read recorded fixtures or
 drive a local stub.
 
-**`cds-con` is downstream of `~/b/finance-engineering`, not a work of its own.** It is the daily push for that project's **attribute 2** — "was corporate bond cost high or not" — and `finance-cli`'s `cost level` is the single authority for the rule (owner's ruling 2026-08-12 retired the charter; `attribute2()` delegates to `cost_cmd::level_at`). The measure is the **Baa yield itself, never a spread**: the Baa−Aaa direction measure it replaced answered a different question and could not separate the anchors. `crates/cds-con/src/cost.rs` mirrors that function and must stay arithmetically identical, including the integer truncation that decides the label on the boundary — if the two disagree, finance-cli is right. When that project's definition moves, this skill follows; do not resolve a disagreement in this repo's favour.
+**`cds-con` is downstream of `~/b/finance-engineering`, not a work of its own.** It is the push (one message per new monthly observation) for that project's **attribute 2** — "was corporate bond cost high or not" — and `finance-cli`'s `cost level` is the single authority for the rule (owner's ruling 2026-08-12 retired the charter; `attribute2()` delegates to `cost_cmd::level_at`). The measure is the **Baa yield itself, never a spread**: the Baa−Aaa direction measure it replaced answered a different question and could not separate the anchors. `crates/cds-con/src/cost.rs` mirrors that function and must stay arithmetically identical, including the integer truncation that decides the label on the boundary — if the two disagree, finance-cli is right. When that project's definition moves, this skill follows; do not resolve a disagreement in this repo's favour.
 
 This replaces an earlier reverse rule here that forbade any classification in cds-con. That rule was never the owner's; it was written up from an implementation detail and then cited as if it were policy. The window-flipping objection behind it is answered by the as-of expanding basis, which fixes one window and prints its `n`.
 
@@ -438,6 +438,7 @@ Prior design context lives in `docs/specs/` — **browse it, do not rely on a li
 | `oilcon` | `--mode deliver\|record` | Yahoo Finance, Turso |
 | `inflation-con` | `--mode deliver\|record`, `--config` | FRED (core-PCE / core-CPI / breakeven) |
 | `cds-con` | `--mode deliver\|record` | Turso `credit_spreads` (written by `price cds fetch`) |
+| `fin-watch` | `--mode weekly\|alert`, `--config` | Yahoo Finance, FRED, `finance-cli overview` |
 | `mindfulness-spirit` | `write`, `fix-signature DEVTO_ID`, `--dry-run` | Google News RSS, Turso + delivery via `persona-core` CLI |
 | `liko-finance-weekly` | `--dry-run`, `--check` | Turso (via `persona-core` CLI) |
 

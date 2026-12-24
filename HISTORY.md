@@ -9,6 +9,22 @@ this file is only the record of what changed and why.
 
 ---
 
+## Finance alerts: fewer messages, tied to the written review (2026-12-24)
+
+About 41 finance messages a week went out and the weekly review used almost none of them.
+Re-scoring 731 cct predictions against Yahoo prices gave a 52.5% hit rate from open to close
+(95% CI 48.4 to 56.6): most of the apparent edge was the overnight gap, already priced in when
+the report arrived. The operator paused cct, cct2, chipcon, oilcon and the two watchdogs
+(paused, not deleted), and `fin-watch` replaced them.
+
+- cds-con repeated one monthly number every weekday; it now sends once per observation.
+- The monthly CPI agent job ended after its opening lines on 2026-12-16 and was still recorded
+  `ok`: agent jobs carry no completion marker. fin-watch computes that check instead.
+- EWT's 7.452 distribution on 2026-12-15 made a 26.1% drawdown look like 32.9% on plain closes.
+
+cct's second model has been retired by Cloudflare since 2026-11-20 (error 5028). It was left
+unfixed; fix it before resuming cct.
+
 ## doughcon: retired (2026-12-22)
 
 pizzint.watch, its only source, answered 402 `DEPLOYMENT_DISABLED` on every path from

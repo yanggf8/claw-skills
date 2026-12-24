@@ -40,3 +40,10 @@ inflation-con/braking-cursor.json
 
 # Playwright MCP session logs and snapshots (local; not committed)
 .playwright-mcp/
+
+# fin-watch runtime config (account name, thresholds) and alert state (local)
+fin-watch/config.json
+fin-watch/state.json
+
+# cds-con last delivered observation — runtime state, like the braking cursor
+cds-con/last-delivered.txt

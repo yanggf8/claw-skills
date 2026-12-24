@@ -1,0 +1,13 @@
+{
+  "finance_cli": "~/b/finance-engineering/tools/finance-cli/target/release/finance-cli",
+  "account": "ACCOUNT_ID",
+  "inflation_config": "~/.nullclaw/skills/inflation-con/config.json",
+  "breakeven_above_pct": 2.5,
+  "nominal_10y_below_pct": 4.3,
+  "drawdown_symbol": "EWT",
+  "drawdown_pct": 20,
+  "context_symbols": { "台積電 ADR": "TSM", "加權指數": "^TWII" },
+  "oil_symbol": "CL=F",
+  "daily_max_age_days": 10,
+  "rearm_clear_observations": 5
+}

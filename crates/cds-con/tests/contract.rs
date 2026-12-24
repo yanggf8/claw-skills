@@ -705,3 +705,50 @@ async fn monthly_series_inferred_from_gaps_reaches_the_month_freshness_line() {
         "the attribute-2 reading renders for a monthly series too: {out}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// One message per observation (2026-12-24)
+// ---------------------------------------------------------------------------
+
+/// A home whose record says the newest seeded observation already went out.
+fn home_with_record(tag: &str, record: &str) -> PathBuf {
+    let home = std::env::temp_dir().join(format!("cds-con-{tag}-{}", std::process::id()));
+    let dir = home.join(".nullclaw/skills/cds-con");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("last-delivered.txt"), record).unwrap();
+    home
+}
+
+async fn go_in(home: &std::path::Path, argv: &[&str], conn: &Connection) -> (i32, String) {
+    let a: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
+    let env = Env { job_id: Some(JOB.into()), home: home.to_path_buf() };
+    let (mut o, mut e) = (Vec::new(), Vec::new());
+    let code = run(&a, &env, StoreAccess::Ok(conn), AS_OF, &mut o, &mut e).await;
+    (code, String::from_utf8(o).unwrap())
+}
+
+#[tokio::test]
+async fn an_observation_already_sent_is_not_sent_again() {
+    let conn = mem().await;
+    seed_ok(&conn).await;
+    let home = home_with_record("same", "2026-07-24 1.59");
+    let (code, out) = go_in(&home, &["cds-con", "--deliver-to", "1"], &conn).await;
+    assert_eq!(code, 0);
+    assert!(!out.contains(HEADER), "no report may be produced: {out}");
+    assert!(out.contains("no-op"), "{out}");
+    assert!(out.contains("[skill-status:ok]") && out.contains("[trace:job-77]"), "{out}");
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[tokio::test]
+async fn a_manual_look_always_prints_and_leaves_the_record_alone() {
+    let conn = mem().await;
+    seed_ok(&conn).await;
+    let home = home_with_record("manual", "2026-07-24 1.59");
+    let (code, out) = go_in(&home, &["cds-con"], &conn).await;
+    assert_eq!(code, 0);
+    assert!(out.contains(HEADER), "{out}");
+    let rec = std::fs::read_to_string(home.join(".nullclaw/skills/cds-con/last-delivered.txt"));
+    assert_eq!(rec.unwrap(), "2026-07-24 1.59");
+    std::fs::remove_dir_all(home).unwrap();
+}

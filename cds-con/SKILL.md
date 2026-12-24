@@ -1,12 +1,12 @@
 ---
 name: cds-con
-description: Daily push for attribute 2 of the finance-engineering research — the Baa corporate bond yield's own level, its as-of percentile, and whether borrowing reads 高 or 不高.
+description: Push for attribute 2 of the finance-engineering research — the Baa corporate bond yield's own level, its as-of percentile, and whether borrowing reads 高 or 不高.
 always: true
 ---
 
 # cds-con
 
-**This skill is not a standalone work.** It is the daily push for **attribute
+**This skill is not a standalone work.** It is the push for **attribute
 2** of the `~/b/finance-engineering` research — "was corporate bond cost high
 or not" — and it exists to carry that project's reading, in that project's
 terms. Where this skill and finance-engineering disagree, finance-engineering
@@ -153,6 +153,13 @@ nullclaw cron add-skill "30 6 * * 2-6" cds-con --deliver-to 7972814626 --timeout
 The fetch runs first and the deliver half an hour later, so a normal morning
 reads data written minutes earlier. They are not ordered by anything stronger
 than the clock; the `資料:` line is what makes a missed fetch visible.
+
+The deliver job still runs daily but **messages only when there is a new
+observation** (since 2026-12-24): the series is monthly, and the daily push
+repeated one number about twenty times. `last-delivered.txt` (gitignored)
+holds the last `DATE VALUE` sent; a new month or a revised value sends, an
+identical one is a no-op with `ok`. It is written only after a successful
+send. A run without `--deliver-to` always prints and records nothing.
 
 ## Status: the run, not the data
 

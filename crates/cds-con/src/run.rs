@@ -403,8 +403,26 @@ pub async fn run(
         }
     };
 
+    // The series is monthly, so a scheduled run announces an observation once.
+    // Without --deliver-to the report always prints and records nothing.
+    let marker = args.deliver_to.as_ref().map(|_| delivered_path(env));
+    let newest = cost_series
+        .rows
+        .iter()
+        .max_by(|a, b| a.date.cmp(&b.date))
+        .map(|o| format!("{} {}", o.date, o.value))
+        .unwrap_or_default();
+    if let Some(path) = &marker {
+        if already_delivered(path, &newest) {
+            let _ = writeln!(out, "cds-con no-op: 沒有新的月資料（{newest}）");
+            emit_skill_status("ok", env, out);
+            emit_trace(env, out);
+            return 0;
+        }
+    }
+
     // Data present (however stale; partial missing OK) → ok and deliver.
-    emit(
+    let code = emit(
         &message,
         "ok",
         args.deliver_to.as_deref(),
@@ -412,12 +430,42 @@ pub async fn run(
         env,
         out,
         err,
-    )
+    );
+    if let (0, Some(path)) = (code, &marker) {
+        // The message is already out: failing the run here would only add a
+        // false alarm. The cost of a lost record is one repeated message.
+        if let Err(e) = std::fs::write(path, &newest) {
+            let _ = writeln!(err, "cds-con: cannot record {}: {e}", path.display());
+        }
+    }
+    code
+}
+
+fn delivered_path(env: &Env) -> PathBuf {
+    env.home.join(".nullclaw/skills/cds-con/last-delivered.txt")
+}
+
+/// Missing, unreadable or different all mean "announce it": a revision to the
+/// newest month is news too, and silence is the worse mistake.
+fn already_delivered(path: &std::path::Path, newest: &str) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|t| t.trim() == newest)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_identical_observation_counts_as_delivered() {
+        let path = std::env::temp_dir().join(format!("cds-con-mark-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        assert!(!already_delivered(&path, "2026-11-01 6.51"), "no record yet");
+        std::fs::write(&path, "2026-11-01 6.51\n").unwrap();
+        assert!(already_delivered(&path, "2026-11-01 6.51"));
+        assert!(!already_delivered(&path, "2026-12-01 6.51"), "new month");
+        assert!(!already_delivered(&path, "2026-11-01 6.52"), "revised value");
+        std::fs::remove_file(&path).unwrap();
+    }
 
     #[test]
     fn append_job_id_plain_stays_bare() {
