@@ -276,6 +276,56 @@ fn what_the_reviewer_sends_back_is_rewritten_and_read_again() {
     assert!(text.contains("立法院已經通過"), "{text}");
 }
 
+/// Story 1 is refused twice; the reviewer then writes it. `draft` is what it
+/// writes and `last` its verdict on that, if it gets that far.
+fn rescued(draft: &str, last: Option<&str>) -> (String, String, serde_json::Value) {
+    let env = Env::new();
+    let stub = site(channel("AI 日報 11/17", PUBLISHED, CHAPTERS));
+    let (_, out, text) = run(&env, &stub, &|v, p| match v {
+        "guide_review" if p.contains("重點：搭載 3000 具引擎") => Some("1 | NO | 搭載 | 主詞不明\n2 | OK".into()),
+        "guide_review" => {
+            assert!(p.contains("有 1 則") && !p.contains("主詞不明"), "a fresh reading: {p}");
+            Some(last.expect("this draft must not reach a reading").into())
+        }
+        "guide_rewrite" => {
+            assert!(p.contains("有 1 則") && p.contains("- 搭載：主詞不明") && p.contains("3,000 engines"), "{p}");
+            Some(draft.into())
+        }
+        _ => answers(v, p),
+    });
+    let audit = std::fs::read_to_string(path(&env).with_extension("audit.json")).unwrap();
+    (out, text, serde_json::from_str(&audit).unwrap())
+}
+
+#[test]
+fn the_reviewer_writes_what_it_refused_twice() {
+    let (out, text, audit) = rescued("1 | Acme 推出火箭 | 這款火箭有 3000 具引擎", Some("1 | OK"));
+    assert_eq!(out, markers("ok"));
+    assert!(text.contains("*Acme 推出火箭*\n這款火箭有 3000 具引擎 ["), "{text}");
+    assert_eq!((&audit[0]["by_reviewer"], &audit[1]["by_reviewer"]), (&true.into(), &false.into()));
+    assert_eq!(audit[0]["review"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn the_reviewers_own_draft_is_still_checked() {
+    let long = format!("1 | Acme 推出火箭 | {}", "長".repeat(131));
+    for (draft, last) in [
+        ("1 | Acme 推出火箭 | 這款火箭有 4000 具引擎", None),
+        (long.as_str(), None),
+        ("1 | NO", None),
+        ("1 | Acme 推出火箭 | 這款火箭有 3000 具引擎", Some("1 | NO | 火箭 | 不對")),
+    ] {
+        let (out, text, audit) = rescued(draft, last);
+        assert_eq!(out, markers("ok"));
+        assert!(text.contains("*Acme 發表 Rocket & Co*\n["), "{draft}: {text}");
+        assert_eq!(audit[0]["by_reviewer"], false);
+    }
+    // No verdict on its own draft: not printed, and reported.
+    let (out, text, _) = rescued("1 | Acme 推出火箭 | 這款火箭有 3000 具引擎", Some("沒有判定"));
+    assert_eq!(out, markers("degraded"));
+    assert!(!text.contains("這款火箭"), "{text}");
+}
+
 #[test]
 fn the_reviewer_reads_stdin_and_an_error_reply_is_no_answer() {
     use std::os::unix::fs::PermissionsExt;
@@ -285,7 +335,7 @@ fn the_reviewer_reads_stdin_and_an_error_reply_is_no_answer() {
         std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let r = Reviewer { command: script.display().to_string(), model: "m".into(), timeout_secs: 20 };
-        ask_reviewer(&r, prompt)
+        ask_reviewer(&r, "guide_review", prompt)
     };
     // Longer than one argument may be.
     let long = "x".repeat(200_000);
@@ -318,6 +368,7 @@ fn answers(variant: &str, prompt: &str) -> Option<String> {
         "guide_supplement" => "2,1",
         "guide_check" => "1 | OK",
         "guide_review" => APPROVED,
+        "guide_rewrite" => "1 | NO",
         "guide_write" if prompt.contains("Acme") => "1 | Acme 火箭上市 | 搭載 3000 具引擎",
         "guide_write" if prompt.contains("工研院") => "1 | 評測出爐 | 共 12 個模型參加",
         "guide_write" => "1 | 資安新法三讀 | 立法院已經通過",
