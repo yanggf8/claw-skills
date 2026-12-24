@@ -23,7 +23,7 @@ git history if a rollback is ever needed. Publish the binary with
 ```
 ~/.nullclaw/skills/news/bin/news --deliver-to 7972814626
 ~/.nullclaw/skills/news/bin/news shadow-ai        # 直連 AI 段只寫檔、不投遞，見「AI 直連來源」
-~/.nullclaw/skills/news/bin/news shadow-guide     # 以外部每日影片為主的 AI 段，只寫檔、不投遞，見「主看影片＋原文」
+~/.nullclaw/skills/news/bin/news shadow-guide     # 做當天的正式 AI 段，寫檔供稍後的投遞使用，見「主看影片＋原文」
 ```
 
 ## Options
@@ -201,10 +201,14 @@ AI 段可以從 Google News RSS 改成直連媒體 feed，設計見
     投遞 job 跑完之後；時間由 operator 決定，本 repo 不預設排程。直連 feed 清單一樣讀
     `~/.nullclaw/news-ai-feeds.json`。同日若之後再以 `direct` 投遞，會重播 shadow 寫下的 direct 快取。
 
-## 主看影片＋原文（`shadow-guide`，試行中）
+## 主看影片＋原文（`shadow-guide`，正式 AI 段）
 
 AI 段改由一個外部每日影片領頭：影片連結 → 它的每個題目各附可讀的原文 → 我們的補充。
 設定在 `~/.nullclaw/news-ai-guide.json`（頻道 feed 與它掛掉時改讀的頻道頁、標題前綴、搜尋來源、補充則數與方向），缺檔即失敗。
+
+**投遞**：`shadow-guide` 自己不送，只寫當天的檔；預設 digest（無自訂主題）投遞時把當天這份檔放在最前面，後接科技與重大新聞（一則訊息放不下時，後者另起一則），
+所以它的 cron 要排在投遞 job 之前。當天檔案不存在、壞掉，或沒有任何一則有來源 → 改用上面「AI 直連來源」的 AI 段照常送出，並告警 `ai_guide_unusable`。
+沒有設定檔的機器不跑 guide，照舊用直連／Google 的 AI 段，不告警。trace：`ai_guide_delivered`。
 
 - 只用影片的標題、連結與章節標題當索引；說明文字、字幕、聲音都不進 prompt（作者要求勿作為生成素材）。
   每句重點只根據這次實際開啟的網頁寫。
@@ -244,7 +248,8 @@ Coverage matrix (every path that ends without the full intended news):
 
 | Failure | Behavior |
 |---|---|
-| All RSS feeds returned 0 items | Alert + exit 1, no digest sent. |
+| 當天的 `shadow-guide` 檔不能用 | Alert（`ai_guide_unusable`）；改用 feeds 的 AI 段照常送出。 |
+| All RSS feeds returned 0 items | Alert + exit 1, no digest sent；當天的 guide 檔可用時只告警，guide 照送。 |
 | AI Level 3 quarter still fails | Alert + exit 1, no digest sent. |
 | Tech / general fell back to non-LLM bullets | Alert; digest still ships with degraded section. |
 | Custom-topic fell back to raw listing | Alert (`custom_topics_fell_back` or `all_custom_topics_failed`); digest still ships. 細節帶 `topic=reason`（例：`富人=shape_validation`、`節稅=timeout after 60s`），最多 5 個主題——這幾種 reason 的下一步不同，混成「LLM failed」就看不出來。 |

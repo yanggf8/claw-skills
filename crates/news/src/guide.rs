@@ -16,7 +16,8 @@
 //! those it sent back and the writer redid. What still has no summary it writes
 //! itself, marked in the audit file. Nothing is printed without its approval.
 //!
-//! Writes `~/.nullclaw/.news-shadow/<date>-guide.md`; never delivers.
+//! Writes `~/.nullclaw/.news-shadow/<date>-guide.md`. The day's delivery, a
+//! later job, opens with that file; see `for_delivery`.
 
 use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
@@ -31,7 +32,7 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::alert::AlertContext;
+use crate::alert::{alert_failure, AlertContext};
 use crate::cache::safe_date;
 use crate::config::{precheck_decode_timeout, shadow_dir};
 use crate::feed::{normalize_replacement_candidate, parse_rss, quote, split_url};
@@ -1272,6 +1273,37 @@ pub fn build(cfg: &GuideConfig, date: &str, ours: &[Item], ask: &Ask) -> Built {
 
 pub fn guide_path(date: &str) -> PathBuf {
     shadow_dir().join(format!("{date}-guide.md"))
+}
+
+/// Today's section for the delivered digest, when it has at least one story
+/// with a source. `None` leaves the digest to build its own AI section, with
+/// an alert, since the reader then gets the lesser one.
+///
+/// A host without the guide's config does not run it, so nothing is missing.
+pub fn for_delivery(ctx: &AlertContext, date_str: &str) -> Option<String> {
+    if !config_file().exists() {
+        return None;
+    }
+    let path = guide_path(&safe_date(date_str));
+    let read = || -> Result<(String, usize), String> {
+        let read = |p: &Path| std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()));
+        let audit: Vec<Value> = serde_json::from_str(&read(&path.with_extension("audit.json"))?)
+            .map_err(|e| format!("audit file: {e}"))?;
+        match audit.iter().filter(|s| s["url"].is_string()).count() {
+            0 => Err("it has no story with a source".into()),
+            n => Ok((read(&path)?, n)),
+        }
+    };
+    match read() {
+        Ok((text, sourced)) => {
+            log_trace("ai_guide_delivered", json!({"path": path.display().to_string(), "sourced": sourced}));
+            Some(text)
+        }
+        Err(e) => {
+            alert_failure(ctx, "ai_guide_unusable", &format!("今天的主看影片版 AI 段不能用，改送舊版：{e}"));
+            None
+        }
+    }
 }
 
 pub fn run_shadow_guide(feeds: &dyn FeedSource, date_str: &str, out: &mut impl Write) -> i32 {

@@ -684,8 +684,17 @@ pub fn markdown_chunk_is_safe(chunk: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Messages for `body`. When it takes more than one and a section written
+/// elsewhere leads the digest, the digest starts its own message: packed by
+/// length alone, one of its headings ended up apart from its stories.
 pub fn telegram_chunks(body: &str) -> Vec<String> {
-    split_message_preserving_lines(body, TELEGRAM_RAW_CHUNK_LIMIT)
+    let split = |part: &str| split_message_preserving_lines(part, TELEGRAM_RAW_CHUNK_LIMIT);
+    match body.split_once("\n📰 ") {
+        Some((lead, digest)) if chars(body) > TELEGRAM_RAW_CHUNK_LIMIT => {
+            [split(lead.trim_end()), split(&format!("📰 {digest}"))].concat()
+        }
+        _ => split(body),
+    }
 }
 
 #[cfg(test)]

@@ -24,7 +24,7 @@ use crate::alert::{alert_failure, AlertContext};
 use crate::cache;
 use crate::cli::{self, DeliverArgs};
 use crate::deliver::deliver_news;
-use crate::digest::{summarize_llm_custom, summarize_llm_sourced};
+use crate::digest::{summarize_llm_custom, summarize_llm_sourced, summarize_sections};
 use crate::direct::{direct_ai_from_config, ConfigError, DirectReport, FeedReport};
 use crate::feed::{fetch_feed, topic_feed_url};
 use crate::hant::to_traditional_markdown;
@@ -163,12 +163,18 @@ pub fn fetch_default_feeds(
         }
         AiSources::Direct => direct_ai_items(ctx, feeds),
     };
-    vec![
-        ("ai".to_string(), dedup(&ai)),
-        ("tech".to_string(), dedup(&feeds.builtin("tech"))),
-        ("general".to_string(), dedup(&feeds.builtin("general"))),
-    ]
+    let mut all = vec![("ai".to_string(), dedup(&ai))];
+    all.extend(fetch_other_feeds(feeds));
+    all
 }
+
+/// The raw feeds of every section but the AI one.
+fn fetch_other_feeds(feeds: &dyn FeedSource) -> Vec<(String, Vec<Item>)> {
+    AFTER_GUIDE.iter().map(|k| (k.to_string(), dedup(&feeds.builtin(k)))).collect()
+}
+
+/// The sections that follow the guide's AI section.
+const AFTER_GUIDE: [&str; 2] = ["tech", "general"];
 
 /// Fetch, summarize, deliver and classify one run. Returns the exit code.
 ///
@@ -198,14 +204,21 @@ pub fn run_deliver(
 
     let code = {
         let topic_list = cli::resolve_topics(args);
+        // Today's `shadow-guide` file is the AI section; the feeds' own is
+        // built only when there is none to print.
+        let guide = match topic_list {
+            Some(_) => None,
+            None => crate::guide::for_delivery(&ctx, date_str),
+        };
         let sources = match topic_list {
-            Some(_) => AiSources::Google,
-            None => resolve_ai_sources(&ctx),
+            None if guide.is_none() => resolve_ai_sources(&ctx),
+            _ => AiSources::Google,
         };
 
         let t = Instant::now();
         let all_items = match topic_list.as_deref() {
             Some(topics) => fetch_custom_topics(topics, feeds),
+            None if guide.is_some() => fetch_other_feeds(feeds),
             None => fetch_default_feeds(sources, &ctx, feeds),
         };
         feeds_ms = Some(t.elapsed().as_millis() as u64);
@@ -220,12 +233,15 @@ pub fn run_deliver(
             .collect();
 
         if !has_items {
-            outcome = "feeds_empty";
             alert_failure(
                 &ctx,
                 "all_feeds_empty",
                 "every RSS feed returned 0 items — likely network failure or feed outage",
             );
+        }
+        // The guide is news on its own, so it still goes out.
+        if !has_items && guide.is_none() {
+            outcome = "feeds_empty";
             // Unmarked: nullclaw's non-zero-exit branch wins over any marker,
             // so one emitted here is noise the classifier never reads.
             finish(Finish::Unmarked { exit: 1 }, out)
@@ -241,9 +257,14 @@ pub fn run_deliver(
                 )),
                 // `None` here means the AI section was exhausted. The alert
                 // already went out from inside the substage path.
-                None => {
-                    summarize_llm_sourced(&all_items, &ctx, date_str, cache_handle, sources).ok()
-                }
+                None => match &guide {
+                    Some(ai) => summarize_sections(
+                        &AFTER_GUIDE, &all_items, &ctx, date_str, cache_handle, sources,
+                    )
+                    .ok()
+                    .map(|rest| format!("{}\n\n{rest}", ai.trim_end())),
+                    None => summarize_llm_sourced(&all_items, &ctx, date_str, cache_handle, sources).ok(),
+                },
             };
             summarize_ms = Some(t.elapsed().as_millis() as u64);
 

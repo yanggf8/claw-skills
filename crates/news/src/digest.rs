@@ -244,11 +244,24 @@ pub fn summarize_llm_sourced(
     cache_handle: &SharedCache,
     sources: AiSources,
 ) -> Result<String, AiSubstageExhausted> {
+    summarize_sections(&SECTION_KEYS, all_items, ctx, date_str, cache_handle, sources)
+}
+
+/// The digest of `keys` only: without `"ai"`, what follows an AI section that
+/// was already written elsewhere.
+pub fn summarize_sections(
+    keys: &[&str],
+    all_items: &[(String, Vec<Item>)],
+    ctx: &AlertContext,
+    date_str: &str,
+    cache_handle: &SharedCache,
+    sources: AiSources,
+) -> Result<String, AiSubstageExhausted> {
     let link_map = build_link_map(all_items);
     let mut section_results: Vec<(String, Vec<String>)> = Vec::new();
     let mut degraded: Vec<String> = Vec::new();
 
-    for key in SECTION_KEYS {
+    for &key in keys {
         let started = Instant::now();
         let result = if key == "ai" {
             summarize_default_ai_substaged_for(
@@ -313,7 +326,7 @@ pub fn summarize_llm_sourced(
         }
     }
 
-    let (mut digest, paywall_count) = assemble_digest(date_str, &SECTION_KEYS, &section_results);
+    let (mut digest, paywall_count) = assemble_digest(date_str, keys, &section_results);
     if paywall_count > 0 {
         // The note appears exactly once per paywalled *story* — both the
         // replacement-pair and the degraded single-bullet forms carry one — so
@@ -334,7 +347,7 @@ pub fn summarize_llm_sourced(
             ) {
                 slot.1 = flat;
             }
-            let rebuilt = assemble_digest(date_str, &SECTION_KEYS, &section_results);
+            let rebuilt = assemble_digest(date_str, keys, &section_results);
             digest = rebuilt.0;
             log_trace(
                 "ai_theme",
@@ -345,7 +358,9 @@ pub fn summarize_llm_sourced(
 
     let digest = trim_digest_links(&digest);
     log_protected_name_losses(all_items, &digest, cache_handle, date_str);
-    log_ai_section_rendered(&digest, sources);
+    if keys.contains(&"ai") {
+        log_ai_section_rendered(&digest, sources);
+    }
     Ok(digest)
 }
 

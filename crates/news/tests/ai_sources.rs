@@ -1200,3 +1200,81 @@ fn level3_recovering_direct_picks_reuses_their_precheck_within_the_run() {
     assert_eq!(env.traces("ai_substage_level3_start").len(), 1);
     assert_eq!(p.seen(), vec!["/art/1", "/art/2", "/art/3", "/art/4"]);
 }
+
+// ── the guide's section leads the delivery ───────────────────────────────────
+
+const GUIDE: &str = "*🤖 AI 新聞 2026-11-17*\n📺 主看：[AI 日報](https://v.example/1)\n\n\
+*一、維維報的，附原文*\n1. *Acme 發表火箭*\n搭載三具引擎 [acme.example](https://acme.example/a_b)\n";
+
+/// A host set up for the guide; `audit` is today's audit file, if it was written.
+fn guide_day(env: &Env, audit: Option<&str>) {
+    let base = env.home.join(".nullclaw");
+    std::fs::write(base.join("news-ai-guide.json"), "{}").unwrap();
+    if let Some(audit) = audit {
+        std::fs::create_dir_all(base.join(".news-shadow")).unwrap();
+        std::fs::write(base.join(".news-shadow/2026-11-17-guide.md"), GUIDE).unwrap();
+        std::fs::write(base.join(".news-shadow/2026-11-17-guide.audit.json"), audit).unwrap();
+    }
+}
+
+#[test]
+fn todays_guide_replaces_the_ai_section_and_no_ai_feed_is_read() {
+    let env = Env::new();
+    guide_day(&env, Some(r#"[{"url":"https://acme.example/a_b"}]"#));
+    env.reply(1, TECH_REPLY);
+    env.reply(2, GENERAL_REPLY);
+    let feeds = TestFeeds::default();
+    let (code, out) = deliver_run(&feeds);
+    assert_eq!(code, 0);
+    assert!(out.starts_with(&format!("{GUIDE}\n📰 早安新聞摘要 — {DATE}\n\n**💻 科技")), "{out}");
+    assert!(out.contains("美光") && out.contains("**🌏 重大新聞**") && !out.contains("AI 人工智慧"), "{out}");
+    assert!(out.contains("[skill-status:ok]"), "{out}");
+    assert_eq!(feeds.asked(), ["tech", "general"]);
+    assert!(alert_reasons(&env).is_empty());
+}
+
+#[test]
+fn without_a_usable_guide_the_feeds_ai_section_is_delivered_with_an_alert() {
+    for audit in [None, Some(r#"[{"url":null}]"#), Some("cut off")] {
+        let env = Env::new();
+        guide_day(&env, audit);
+        google_replies(&env);
+        let (code, out) = deliver_run(&TestFeeds::default());
+        assert_eq!((code, out), (0, stdout_for(GOOGLE_GOLDEN)), "{audit:?}");
+        assert_eq!(alert_reasons(&env), ["ai_guide_unusable"], "{audit:?}");
+    }
+}
+
+#[test]
+fn the_guide_goes_out_even_when_every_other_feed_is_empty() {
+    struct Dead;
+    impl FeedSource for Dead {
+        fn builtin(&self, _: &str) -> Vec<Item> {
+            Vec::new()
+        }
+        fn topic(&self, _: &str) -> Vec<Item> {
+            Vec::new()
+        }
+        fn direct_ai(&self) -> Result<(Vec<Item>, DirectReport), ConfigError> {
+            panic!("the guide is the AI section")
+        }
+    }
+    let env = Env::new();
+    guide_day(&env, Some(r#"[{"url":"https://acme.example/a_b"}]"#));
+    let mut out: Vec<u8> = Vec::new();
+    let code = run_deliver(&default_args(), &Dead, DATE, &google_cache(), &mut out);
+    let out = String::from_utf8(out).unwrap();
+    assert_eq!(code, 0);
+    assert!(out.starts_with(GUIDE), "{out}");
+    assert_eq!(alert_reasons(&env), ["all_feeds_empty"]);
+}
+
+#[test]
+fn a_digest_too_long_for_one_message_starts_its_own_after_the_guide() {
+    use news::render::telegram_chunks;
+    let digest = format!("📰 早安新聞摘要 — {DATE}\n\n{TECH_GENERAL}");
+    let short = format!("{GUIDE}\n{digest}");
+    assert_eq!(telegram_chunks(&short), std::slice::from_ref(&short));
+    let lead = format!("{GUIDE}{}", "長".repeat(3400));
+    assert_eq!(telegram_chunks(&format!("{lead}\n\n{digest}")), [lead, digest]);
+}
