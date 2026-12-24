@@ -1,0 +1,279 @@
+//! `news shadow-guide`: an outside daily episode leads the AI section.
+
+mod support;
+
+use news::direct::{ConfigError, DirectReport};
+use news::guide::{
+    figures_supported, find_episode, load_config, numbered_fields, page_text,
+    run_shadow_guide_with,
+};
+use news::run::{FeedSource, LiveFeeds};
+use news::text::Item;
+use support::*;
+
+struct Ours;
+impl FeedSource for Ours {
+    fn builtin(&self, _: &str) -> Vec<Item> {
+        panic!("the guide reads only the direct feeds")
+    }
+    fn topic(&self, _: &str) -> Vec<Item> {
+        panic!("the guide reads only the direct feeds")
+    }
+    fn direct_ai(&self) -> Result<(Vec<Item>, DirectReport), ConfigError> {
+        LiveFeeds.direct_ai()
+    }
+}
+
+/// Published 07:00 Taipei on DATE, which is still the day before in UTC.
+fn channel(title: &str, published: &str, description: &str) -> String {
+    format!(
+        "<feed><title>chan</title>\
+<entry><yt:videoId>SHORT</yt:videoId><title>AI 日報 11/17 #Shorts</title>\
+<published>2026-11-17T01:00:00+00:00</published>\
+<media:group><media:description>no chapters</media:description></media:group></entry>\
+<entry><yt:videoId>DAILY</yt:videoId><title>{title}</title><published>{published}</published>\
+<media:group><media:description>{description}</media:description></media:group></entry></feed>"
+    )
+}
+
+const PUBLISHED: &str = "2026-11-16T23:00:07+00:00";
+const CHAPTERS: &str = "SECRET PROSE 999\n\n00:00 開場\n00:12 Acme 發表 Rocket &amp; Co\n01:11 Ghostware 上線\n09:01 結尾\n\nMORE PROSE";
+
+fn write_config(env: &Env, base: &str) {
+    let cfg = serde_json::json!({
+        "name": "主播", "feed_url": format!("{base}/channel"), "title_prefix": "AI 日報",
+        "skip_chapters": ["開場", "結尾"],
+        "search": [{"kind": "hn", "url": format!("{base}/hn/{{q}}")}],
+        "supplement_max": 1, "supplement_focus": "台灣"
+    });
+    std::fs::write(env.home.join(".nullclaw/news-ai-guide.json"), cfg.to_string()).unwrap();
+}
+
+fn article(p: &str) -> String {
+    format!("<html><body><nav>menu</nav><p>{}</p></body></html>", format!("{p} ").repeat(30))
+}
+
+fn site(episode: String) -> Stub {
+    Stub::start(move |base| {
+        vec![
+            ("/channel", ok(&episode)),
+            ("/hn/Acme%20Rocket", ok(&format!(
+                r#"{{"hits":[{{"title":"Dead link","url":"{base}/gone"}},{{"title":"Acme Rocket","url":"{base}/rocket"}}]}}"#
+            ))),
+            ("/hn/Ghostware", ok(r#"{"hits":[]}"#)),
+            ("/rocket", ok(&article("Acme shipped Rocket with 3,000 engines"))),
+            ("/feed", ok(&fresh_rss(&[
+                ("工研院公布評測結果", &format!("{base}/itri"), 1),
+                ("立法院通過資安新法", &format!("{base}/law"), 2),
+            ]))),
+            ("/itri", ok(&article("工研院公布評測，共 12 個模型參加，結果已經公開"))),
+            ("/law", ok(&article("立法院三讀通過資安新法"))),
+        ]
+    })
+}
+
+#[test]
+fn an_official_page_about_something_else_loses_to_the_page_naming_the_story() {
+    let env = Env::new();
+    let topic = "00:12 Acme 公開 222 篇 Rocket 筆記";
+    let episode = channel("AI 日報 11/17", PUBLISHED, topic);
+    let now = jiff::Timestamp::now();
+    let old = now - jiff::SignedDuration::from_hours(24 * 30);
+    let stub = Stub::start(|base| vec![
+        ("/channel", ok(&episode)),
+        ("/hn/Acme%20Rocket", ok(&format!(
+            r#"{{"hits":[
+{{"title":"Acme policy","url":"{base}/policy","created_at":"{now}"}},
+{{"title":"Acme Rocket old","url":"{base}/old","created_at":"{old}"}}]}}"#))),
+        ("/policy", ok(&article("Acme usage policy for everyone"))),
+        ("/old", ok(&article("Acme will publish 222 Rocket notes later"))),
+        ("/feed", ok(&fresh_rss(&[("Acme Rocket 筆記", &format!("{}/notes", base.replace("127.0.0.1", "localhost")), 1)]))),
+        ("/notes", ok(&article("Acme published 222 Rocket notes"))),
+    ]);
+    let (_, _, text) = run(&env, &stub, &|v, _| Some(match v {
+        "guide_queries" => "1 | Acme Rocket",
+        // The feed's own item is listed first, then the search's.
+        "guide_match" => "1 | 2,3,1",
+        "guide_write" => "1 | 筆記公開 | 共 222 篇",
+        "guide_check" => "1 | OK",
+        // Its only candidate was taken by the topic, so nobody asks for more.
+        v => panic!("unexpected variant {v}"),
+    }.into()));
+    assert!(text.contains("/notes)"), "{text}");
+    assert!(!text.contains("/policy") && !text.contains("/old"), "{text}");
+    assert_eq!(text.matches("/notes)").count(), 1, "{text}");
+}
+
+#[test]
+fn a_supplement_page_retelling_a_topic_is_left_out() {
+    let env = Env::new();
+    let episode = channel("AI 日報 11/17", PUBLISHED, "00:12 Acme Verified Rocket");
+    let stub = Stub::start(|base| vec![
+        ("/channel", ok(&episode)),
+        ("/hn/Acme%20Verified", ok(&format!(
+            r#"{{"hits":[{{"title":"Acme Verified Rocket","url":"{base}/main"}}]}}"#))),
+        ("/main", ok(&article("Acme Verified Rocket is out"))),
+        ("/feed", ok(&fresh_rss(&[
+            ("新火箭獲得驗證", &format!("{base}/retold"), 1),
+            ("立法院通過資安新法", &format!("{base}/law"), 2),
+        ]))),
+        ("/retold", ok(&article("Acme 推出 Verified Rocket 驗證火箭"))),
+        ("/law", ok(&article("立法院三讀通過資安新法"))),
+    ]);
+    let (_, _, text) = run(&env, &stub, &|v, p| Some(match v {
+        "guide_queries" => "1 | Acme Verified Rocket",
+        "guide_match" => "1 | 1",
+        "guide_supplement" => "1 | 1,2",
+        "guide_write" if p.contains("立法院") => "1 | 資安新法三讀 | 立法院已經通過",
+        "guide_write" => "1 | 火箭上市 | 火箭已經推出",
+        "guide_check" => "1 | OK",
+        v => panic!("unexpected variant {v}"),
+    }.into()));
+    assert!(text.contains("/main)") && text.contains("/law)"), "{text}");
+    assert!(!text.contains("/retold"), "{text}");
+}
+
+fn path(env: &Env) -> std::path::PathBuf {
+    env.shadow_dir().join(format!("{FILE_DATE}-guide.md"))
+}
+
+fn run(env: &Env, stub: &Stub, ask: &(dyn Fn(&str, &str) -> Option<String> + Sync)) -> (i32, String, String) {
+    write_config(env, &stub.base);
+    env.write_feed_config(&[("在地媒體", stub.url("/feed"))]);
+    std::env::set_var("NULLCLAW_JOB_ID", JOB);
+    let mut out = Vec::new();
+    let code = run_shadow_guide_with(&Ours, DATE, ask, &mut out);
+    std::env::remove_var("NULLCLAW_JOB_ID");
+    let text = std::fs::read_to_string(path(env)).unwrap_or_default();
+    (code, String::from_utf8(out).unwrap(), text)
+}
+
+fn answers(variant: &str, prompt: &str) -> Option<String> {
+    assert!(!prompt.contains("PROSE"), "description prose reached a prompt: {prompt}");
+    Some(match variant {
+        "guide_queries" => "1 | Acme Rocket\n2 | Ghostware\nSTAR | 1",
+        "guide_match" => "題目 1 | 1,2\n題目 2 | NONE",
+        "guide_supplement" => "2,1",
+        "guide_check" => "1 | OK",
+        "guide_write" if prompt.contains("Acme") => "1 | Acme 火箭上市 | 搭載 3000 具引擎",
+        "guide_write" if prompt.contains("工研院") => "1 | 評測出爐 | 共 12 個模型參加",
+        "guide_write" => "1 | 資安新法三讀 | 立法院已經通過",
+        v => panic!("unexpected variant {v}"),
+    }.to_string())
+}
+
+#[test]
+fn topics_carry_opened_sources_and_the_unfound_one_says_so() {
+    let env = Env::new();
+    let stub = site(channel("AI 日報 11/17｜[大]新聞", PUBLISHED, CHAPTERS));
+    let (code, out, text) = run(&env, &stub, &answers);
+
+    assert_eq!((code, out), (0, markers("ok")), "{text}");
+    let host = stub.base.trim_start_matches("http://");
+    // The dead first candidate is skipped; the readable one is linked.
+    assert!(text.contains(&format!("1. ⭐ *Acme 火箭上市*：搭載 3000 具引擎 [{host}]({}/rocket)", stub.base)), "{text}");
+    assert!(text.contains("2. Ghostware 上線：❌ 沒找到可靠來源"), "{text}");
+    assert!(text.contains("📺 主看：[AI 日報 11/17｜大新聞](https://www.youtube.com/watch?v=DAILY)"), "{text}");
+    // supplement_max is 1: one story, from our own feed.
+    assert_eq!(text.split("我們的補充").nth(1).unwrap().matches("](http").count(), 1, "{text}");
+    assert!(!text.contains("PROSE"));
+}
+
+#[test]
+fn a_figure_the_page_does_not_have_drops_the_sentence_and_keeps_the_link() {
+    let env = Env::new();
+    let stub = site(channel("AI 日報 11/17", PUBLISHED, CHAPTERS));
+    let (_, _, text) = run(&env, &stub, &|v, p| match v {
+        "guide_write" if p.contains("Acme") => Some("1 | Acme 火箭上市 | 搭載 4000 具引擎".into()),
+        _ => answers(v, p),
+    });
+    assert!(text.contains("*Acme 火箭上市* ["), "{text}");
+    assert!(!text.contains("4000"), "{text}");
+}
+
+#[test]
+fn a_sentence_the_second_reading_does_not_confirm_is_dropped() {
+    for verdict in [Some("1 | NO".to_string()), None] {
+        let env = Env::new();
+        let stub = site(channel("AI 日報 11/17", PUBLISHED, CHAPTERS));
+        let (_, _, text) = run(&env, &stub, &|v, p| match v {
+            "guide_check" => verdict.clone(),
+            _ => answers(v, p),
+        });
+        assert!(text.contains("*Acme 火箭上市* ["), "{text}");
+        assert!(!text.contains("3000"), "{text}");
+    }
+}
+
+#[test]
+fn a_page_judged_off_topic_is_not_offered_as_the_source() {
+    let env = Env::new();
+    let stub = site(channel("AI 日報 11/17", PUBLISHED, CHAPTERS));
+    let (_, _, text) = run(&env, &stub, &|v, p| match v {
+        "guide_write" if p.contains("Acme") => Some("1 | NO".into()),
+        _ => answers(v, p),
+    });
+    assert!(text.contains("1. ⭐ Acme 發表 Rocket & Co：❌ 沒找到可靠來源"), "{text}");
+    assert!(!text.contains("/rocket"), "{text}");
+}
+
+#[test]
+fn a_day_without_an_episode_says_so_and_still_carries_our_news() {
+    let env = Env::new();
+    let stub = site(channel("AI 日報 11/16", "2026-11-15T23:00:00+00:00", CHAPTERS));
+    let (code, out, text) = run(&env, &stub, &answers);
+    assert_eq!((code, out), (0, markers("ok")), "{text}");
+    assert!(text.contains("📺 主播今日未更新"), "{text}");
+    assert!(text.contains("*我們的新聞*\n1. "), "{text}");
+}
+
+#[test]
+fn a_failed_supplement_pick_is_degraded_not_silently_empty() {
+    let env = Env::new();
+    let stub = site(channel("AI 日報 11/17", PUBLISHED, CHAPTERS));
+    let (_, out, text) = run(&env, &stub, &|v, p| match v {
+        "guide_supplement" => None,
+        _ => answers(v, p),
+    });
+    assert_eq!(out, markers("degraded"), "{text}");
+    assert!(text.contains("/rocket"), "{text}");
+}
+
+#[test]
+fn no_config_is_a_failure_and_writes_nothing() {
+    let env = Env::new();
+    let mut out = Vec::new();
+    assert_eq!(run_shadow_guide_with(&Ours, DATE, &answers, &mut out), 1);
+    assert!(!path(&env).exists());
+}
+
+#[test]
+fn an_error_page_is_not_a_day_without_an_episode() {
+    let env = Env::new();
+    write_config(&env, "http://127.0.0.1:1");
+    let cfg = load_config(&news::guide::config_file()).unwrap();
+    assert!(find_episode("<html>503</html>", &cfg, FILE_DATE).is_err());
+}
+
+#[test]
+fn answers_parse_with_or_without_a_label() {
+    let got = numbered_fields("好的：\n題目 1 | 2,3\n#2 | a | b\n- 3. | c\n4 |\nSTAR | 1,2");
+    assert_eq!(got.len(), 3, "{got:?}");
+    assert_eq!((got[&1][0].as_str(), got[&2].len(), got[&3][0].as_str()), ("2,3", 2, "c"));
+}
+
+#[test]
+fn figures_compare_without_separators() {
+    assert!(figures_supported("增加 3000%", "jumped 3,000% since"));
+    assert!(!figures_supported("增加 300%", "jumped 3,000% since"));
+    assert!(figures_supported("沒有數字", ""));
+    assert!(figures_supported("自12月1日起", "since Dec. 1"));
+    assert!(figures_supported("自 12 月 1 日起", "since December 1"));
+    assert!(!figures_supported("自12月1日起", "since Nov. 1"));
+}
+
+#[test]
+fn page_text_prefers_paragraphs_over_chrome() {
+    let t = page_text(&article("真正的內文在這裡，說明了整件事情的經過與影響"));
+    assert!(t.starts_with("真正的內文") && !t.contains("menu"), "{t}");
+}

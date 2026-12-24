@@ -32,7 +32,7 @@ fn main() {
         }
     };
 
-    if command == Command::ShadowAi {
+    if matches!(command, Command::ShadowAi | Command::ShadowGuide) {
         // Before anything else runs and before any thread exists, so every
         // event this process writes — worker threads included — is stamped.
         news::trace::stamp_process_as_shadow();
@@ -43,13 +43,18 @@ fn main() {
     match command {
         Command::Deliver(args) => std::process::exit(run_deliver(&args, &mut out)),
         Command::ShadowAi => std::process::exit(run_shadow_ai(&mut out)),
+        Command::ShadowGuide => std::process::exit(news::guide::run_shadow_guide(
+            &LiveFeeds,
+            &taipei_date_str(),
+            &mut out,
+        )),
         other => std::process::exit(run_manage(&other, &mut out, &mut err)),
     }
 }
 
 fn run_manage(command: &Command, out: &mut impl Write, err: &mut impl Write) -> i32 {
     let (output, account, deliver_to) = match command {
-        Command::Deliver(_) | Command::ShadowAi => unreachable!("handled by the caller"),
+        Command::Deliver(_) | Command::ShadowAi | Command::ShadowGuide => unreachable!("handled by the caller"),
         Command::ManageList {
             account,
             deliver_to,

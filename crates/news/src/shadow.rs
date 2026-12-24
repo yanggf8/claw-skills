@@ -50,7 +50,7 @@ pub fn shadow_path(date_str: &str) -> PathBuf {
 
 /// Temp file in the same directory, then rename: a reader never sees half a
 /// file, and a rerun replaces the day's file whole.
-fn write_atomically(path: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn write_atomically(path: &Path, text: &str) -> std::io::Result<()> {
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
         return Err(std::io::Error::other("no file name"));
     };

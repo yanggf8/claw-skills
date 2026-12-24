@@ -14,6 +14,9 @@ pub enum Command {
     /// Build the AI section from the direct feeds and write it to a file;
     /// never delivers (spec 2026-11-17 §6). Takes no arguments at all.
     ShadowAi,
+    /// The AI section led by the operator's daily episode, written to a file;
+    /// never delivers. Takes no arguments at all.
+    ShadowGuide,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -31,7 +34,8 @@ usage: news [deliver] [--lang zh] [--deliver-to CHAT_ID] [--account NAME]
        news manage list   [--account NAME] [--deliver-to CHAT_ID]
        news manage add    --topic NAME [--account NAME] [--deliver-to CHAT_ID]
        news manage remove --topic NAME [--account NAME] [--deliver-to CHAT_ID]
-       news shadow-ai";
+       news shadow-ai
+       news shadow-guide";
 
 fn value(args: &[String], i: &mut usize, flag: &str) -> Result<String, String> {
     *i += 1;
@@ -43,9 +47,10 @@ fn value(args: &[String], i: &mut usize, flag: &str) -> Result<String, String> {
 pub fn parse_args(argv: &[String]) -> Result<Command, String> {
     let rest: &[String] = match argv.first().map(String::as_str) {
         Some("manage") => return parse_manage(&argv[1..]),
-        Some("shadow-ai") => {
+        Some(name @ ("shadow-ai" | "shadow-guide")) => {
             return match argv.get(1) {
-                None => Ok(Command::ShadowAi),
+                None if name == "shadow-ai" => Ok(Command::ShadowAi),
+                None => Ok(Command::ShadowGuide),
                 Some(other) => Err(format!("unknown argument: {other}")),
             }
         }

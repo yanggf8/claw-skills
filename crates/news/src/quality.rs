@@ -480,7 +480,7 @@ pub fn parse_garturlres(response_text: &str) -> Option<String> {
     is_http_url(&url).then_some(url)
 }
 
-fn http_get(url: &str, timeout: Duration) -> Result<(String, String), String> {
+pub(crate) fn http_get(url: &str, timeout: Duration) -> Result<(String, String), String> {
     let resp = claw_core::http::agent(timeout)
         .get(url)
         .set("User-Agent", USER_AGENT)
@@ -651,10 +651,10 @@ pub fn usable_excerpt(title: &str, article: &Article) -> Option<String> {
     if text.split_whitespace().count() < crate::config::excerpt_min_words() {
         return None;
     }
-    let lower = text.to_lowercase();
-    if CHALLENGE_MARKERS.iter().any(|m| lower.contains(m)) {
+    if is_challenge(text) {
         return None;
     }
+    let lower = text.to_lowercase();
     let significant: HashSet<String> = crate::text::latin_tokens(title)
         .into_iter()
         .filter(|t| t.len() >= 4)
@@ -671,6 +671,12 @@ pub fn usable_excerpt(title: &str, article: &Article) -> Option<String> {
         }
     }
     Some(text[..cut].to_string())
+}
+
+/// Is this stripped text a bot interstitial rather than an article?
+pub(crate) fn is_challenge(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    CHALLENGE_MARKERS.iter().any(|m| lower.contains(m))
 }
 
 /// Signatures a bot interstitial leaves in the stripped text.

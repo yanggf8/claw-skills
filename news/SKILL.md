@@ -23,6 +23,7 @@ git history if a rollback is ever needed. Publish the binary with
 ```
 ~/.nullclaw/skills/news/bin/news --deliver-to 7972814626
 ~/.nullclaw/skills/news/bin/news shadow-ai        # 直連 AI 段只寫檔、不投遞，見「AI 直連來源」
+~/.nullclaw/skills/news/bin/news shadow-guide     # 以外部每日影片為主的 AI 段，只寫檔、不投遞，見「主看影片＋原文」
 ```
 
 ## Options
@@ -199,6 +200,20 @@ AI 段可以從 Google News RSS 改成直連媒體 feed，設計見
   - Cron：另開一個 job（`skill_contract`、`repair_policy = none`、自己的 timeout），排在當天
     投遞 job 跑完之後；時間由 operator 決定，本 repo 不預設排程。直連 feed 清單一樣讀
     `~/.nullclaw/news-ai-feeds.json`。同日若之後再以 `direct` 投遞，會重播 shadow 寫下的 direct 快取。
+
+## 主看影片＋原文（`shadow-guide`，試行中）
+
+AI 段改由一個外部每日影片領頭：影片連結 → 它的每個題目各附可讀的原文 → 我們的補充。
+設定在 `~/.nullclaw/news-ai-guide.json`（頻道 feed、標題前綴、搜尋來源、補充則數與方向），缺檔即失敗。
+
+- 只用影片的標題、連結與章節標題當索引；說明文字、字幕、聲音都不進 prompt（作者要求勿作為生成素材）。
+  每句重點只根據這次實際開啟的網頁寫。
+- 連結必須真的開得起來：打不開、付費牆、內文太短、搜尋結果超過 7 天的都不用；沒有就寫「❌ 沒找到可靠來源」。
+- 重點句的數字在網頁上找不到就刪掉那句，只留連結（trace `guide_sentence_dropped`）；
+  其餘再對照原文複核一次，沒確認的也刪（`guide_sentence_unconfirmed`）。
+- 補充與影片題目重複者排除，也排除前兩天報過的。
+- 寫到 `~/.nullclaw/.news-shadow/<YYYY-MM-DD>-guide.md`。`degraded`＝影片 feed 讀不到、補充挑選失敗，或完全沒有內容。
+- 每題查了什麼、選了什麼：trace `guide_topic`；整次結果：`ai_guide_shadow`。
 
 ## Failure alerts (hard rule)
 
