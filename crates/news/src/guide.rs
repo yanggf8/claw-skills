@@ -67,7 +67,7 @@ const SUMMARY_MAX: usize = 130;
 /// Readings by the reviewer: the first, and one more of what it sent back.
 const REVIEWS: usize = 2;
 const CANDIDATES_PER_SOURCE: usize = 5;
-const CANDIDATES_PER_TOPIC: usize = 14;
+const CANDIDATES_PER_TOPIC: usize = 20;
 /// Readable pages compared per topic to print the best one, and links tried.
 const MAX_READ: usize = 3;
 const MAX_OPENS: usize = 8;

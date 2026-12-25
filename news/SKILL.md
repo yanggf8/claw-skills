@@ -153,6 +153,7 @@ Env（去重相關）：
 - Telegram 長度以 Markdown 可見文字估算，不用原始 URL byte 數。這可避免 Google News RSS 長 URL 讓實際可讀摘要被誤判過長。
 - 若原始 Markdown 太長，腳本會依行切成多段 Telegram 訊息。`digest_delivery_split` trace 會記錄段數與原始/可見字元數。
 - 殘缺標題保護：模型寫的標題少於 6 個漢字、而來源標題（去掉 ` - 來源`）有 10 個以上漢字時，視為殘缺（2026-11-13 重大新聞送出只剩「川普喊」的一行）。只在來源**確定是繁體中文**時才換成來源標題：不含假名、不含 `SIMPLIFIED_ONLY` 簡體標記字，且至少含一個 `TRADITIONAL_ONLY` 繁體標記字（簡體與日文新字體都不同碼位的字）。判斷不了就保留模型原文——寧可漏修，不把日文或簡體送進繁中摘要。只看絕對下限、不看比例：英文標題的中譯本來就只有約三成長度。trace：`headline_degenerate`（`n`、`written`、`source`、`replaced`）。
+- 中文標題照用：tech / general 選中的新聞，來源標題本身是中文時，一律印來源標題（去掉媒體名與尾端的版名、記者名），不用模型改寫的版本，補實體的改寫也跳過（2026-12-21「逃死」被改成「逃逸在即」、2026-12-25「追截」被改成「追撞」）。外文、簡體、日文標題，以及夾 `#` 標籤的影片標題仍用模型的版本。自訂主題與 AI 段不適用。
 - 選題紀錄：tech / general 段在 dedup 前記下模型對每個 `#N` 寫了什麼、原始 feed 標題是什麼，事後不必重抓 Google 就能對照。trace：`section_picks`（`section`、`picks[{n, source, written}]`）。
 - Markdown 字元中和：標題中的 `*` 與 `_` 在送至 Telegram 前會換成全形 `＊` / `＿`，避免 Markdown 解析失敗（例如「長科*成關鍵受惠股」這類台股除權息標示）。僅針對新聞條目本文，不影響區段標題與連結語法。
 - 版塊雜訊行剝除：LLM 版塊輸出偶爾夾帶純 `[括號:標記]` 雜訊行（如 `[hint_picked:none]`、`[cat_dedup:0]`——非本 repo 產生，模型自發吐出）。其底線會使該分塊未配對而 Markdown 安全預檢失敗、整份降級純文字（`[🔗]` 連結攤成長 URL）。`_attach_numbered_links` 在附連結前丟棄「整行僅為 `[...]`」的行（保留 `**區段標題**`、`#N` bullet、`[🔗]` 連結語法、`　↳` paywall 續行），trace：`section_noise_dropped`（含丟棄數與樣本）。僅擋整行標記；行內或無括號雜訊仍由上述 Markdown 預檢降級兜底。
@@ -222,6 +223,7 @@ AI 段改由一個外部每日影片領頭：影片連結 → 它的每個題目
 - 補充與影片題目重複者排除，也排除前兩天報過的。
 - 每題只附最好的一個連結（原始出處優先；只找到二手報導時，順著它附的論文或 GitHub 連結找原文，原文要含題目的所有名稱與數字才採用；原文講的不是這則新聞時，退回原本那篇報導），重點兩句、130 字以內，超過就退回重寫。
 - 寫到 `~/.nullclaw/.news-shadow/<YYYY-MM-DD>-guide.md`；旁邊的 `-guide.audit.json` 存每句與它依據的原文，供人工審稿。`degraded`＝影片 feed 讀不到、補充挑選失敗，或完全沒有內容。
+- 搜尋來源除了關鍵字新聞搜尋，也放一個只收高分文章的 Hacker News 查詢（`search_by_date` 加 `numericFilters=points>50`）：它只用產品名去查，題目換了說法也找得到原文；新聞搜尋的時間範圍和 7 天上限一致（`when:7d`）。
 - 每題查了什麼、選了什麼：trace `guide_topic`；整次結果：`ai_guide_shadow`。
 
 ## Failure alerts (hard rule)

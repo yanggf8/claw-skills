@@ -19,7 +19,7 @@ use crate::precheck::{
 };
 use crate::quality;
 use crate::render::{
-    attach_numbered_links, markdown_visible_text, strip_links_keep_spacing, LinkMap, Numbered,
+    attach_numbered_links, markdown_visible_text, own_headline, strip_links_keep_spacing, LinkMap, Numbered,
     PAYWALL_NOTE,
 };
 use crate::select::{
@@ -224,6 +224,24 @@ fn section_reformat_prompt(
 
 // ── translation ──────────────────────────────────────────────────────────────
 
+/// Each marked line whose source headline is already Chinese, put back to that
+/// headline ([`own_headline`]); returns the ids put back.
+fn with_own_headlines(summary: &str, numbered: &NumberedMap) -> (String, HashSet<u32>) {
+    let mut kept = HashSet::new();
+    let lines: Vec<String> = summary.lines().map(|line| {
+        let own = leading_marker(line)
+            .and_then(|n| Some((n, own_headline(&numbered.get(&n)?.title)?)));
+        match own {
+            Some((n, title)) => {
+                kept.insert(n);
+                format!("- #{n} {title}")
+            }
+            None => line.to_string(),
+        }
+    }).collect();
+    (lines.join("\n"), kept)
+}
+
 /// Re-ask the model for Chinese headlines for an already-chosen set.
 ///
 /// `None` means the retry did not produce something deliverable, and the
@@ -272,6 +290,11 @@ pub fn translate_selected_section(
     // Before the gates: repeats in Chinese must not outvote a bullet that
     // stayed English.
     let summary = drop_repeated_markers(result.stdout.trim(), &known, key);
+    let summary = if matches!(key, "tech" | "general") {
+        with_own_headlines(&summary, &selected).0
+    } else {
+        summary
+    };
     let (marked, total) = marker_stats(&summary, &known);
     let (chinese, lang_total) = language_stats(&summary);
 
@@ -694,6 +717,7 @@ pub fn summarize_default_section(
         );
         return (vec![NO_NEWS.to_string()], false);
     }
+    let (summary, own) = with_own_headlines(&summary, &numbered);
 
     let language_passed = language_ok(&summary);
     if !language_passed {
@@ -741,6 +765,8 @@ pub fn summarize_default_section(
             return (translated, false);
         }
     } else {
+        // Enrichment rewrites too, so it gets only the translated headlines.
+        bodies.retain(|n, _| !own.contains(n));
         let summary = match enrich_selected_section(key, &summary, &numbered, &bodies) {
             Some(enriched) => enriched.join("\n"),
             None => summary,

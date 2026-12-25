@@ -27,7 +27,7 @@ impl FeedSource for Feeds {
             "tech" => items("t", &["美光擴大記憶體產能投資", "三星晶圓代工良率提升"]),
             "general" => items(
                 "n",
-                &["光電交鋒 蔣萬安：卓揆心中只有烏賊", "國際油價連三日下跌"],
+                &["Taipei mayor and premier trade barbs over solar farms", "國際油價連三日下跌"],
             ),
             _ => Vec::new(),
         }

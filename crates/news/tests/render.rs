@@ -554,3 +554,40 @@ fn an_empty_body_produces_no_chunks_to_send() {
         .iter()
         .all(|c| c.is_empty()));
 }
+
+// ── a Chinese source headline is printed as its outlet wrote it ─────────────
+
+/// Real titles from the `section_picks` trace, 2026-12-18..25.
+#[test]
+fn own_headline_drops_the_outlet_and_the_section_names_after_it() {
+    for (source, want) in [
+        ("新加坡快速公路爆追截 警察擊斃巴士司機 - BBC", "新加坡快速公路爆追截 警察擊斃巴士司機"),
+        ("國產半導體自主可控再提速| 科技 - 鉅亨號", "國產半導體自主可控再提速"),
+        ("啟諾迪簽署協議收購台灣廠區加速帶動先進晶片與先進封裝需求| 科技產業| 產經 - UDN",
+         "啟諾迪簽署協議收購台灣廠區加速帶動先進晶片與先進封裝需求"),
+        ("男大生遭鳴笛警車撞死救護車駕駛嘆「載OHCA病患都不敢這樣開」 基層警也搖頭- 生活 - 中時新聞網",
+         "男大生遭鳴笛警車撞死救護車駕駛嘆「載OHCA病患都不敢這樣開」 基層警也搖頭"),
+        ("瑞宇國際1月轉創新板；暫定承銷價每股42元 - 頭條新聞 - 新聞 - MoneyDJ", "瑞宇國際1月轉創新板；暫定承銷價每股42元"),
+        // Every character here is shared with Simplified or Japanese.
+        ("江南案主角、前情報局長汪希苓過世 - UDN", "江南案主角、前情報局長汪希苓過世"),
+        // A long last clause is the headline's own.
+        ("DIGITIMES Today：台積電美國擴產變化| 車用、工控類比晶片2027恐無料可用| 無人機量產帶動「非紅電池」需求 - DIGITIMES",
+         "DIGITIMES Today：台積電美國擴產變化| 車用、工控類比晶片2027恐無料可用| 無人機量產帶動「非紅電池」需求"),
+    ] {
+        assert_eq!(own_headline(source), Some(want), "{source}");
+    }
+}
+
+#[test]
+fn own_headline_leaves_other_languages_and_tag_soup_to_the_model() {
+    for source in [
+        "Singapore police shoot bus driver after expressway chase - BBC",
+        "中国芯片制造设备进口创历史新高 - 新浪",
+        "エヌビディア、新型半導体を発表 来年出荷へ - 日経",
+        "iKnow - 科技產業資訊室",
+        "【1221 十點不一樣LIVE】納坦雅胡誓言推翻新政府 美光千億美元打造半導體重鎮#內唐亞胡 #美光 - TVBS新聞",
+        "The company said on Thursday that 台積電會在美國擴大投資 - Reuters",
+    ] {
+        assert_eq!(own_headline(source), None, "{source}");
+    }
+}

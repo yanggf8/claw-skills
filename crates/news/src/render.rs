@@ -10,7 +10,7 @@
 use crate::config::TELEGRAM_RAW_CHUNK_LIMIT;
 use crate::text::{title_without_source, Item};
 use crate::trace::log_trace;
-use crate::validate::{count_cjk, leading_marker_span, neutralize_markdown};
+use crate::validate::{count_cjk, has_cjk_2_in_head, leading_marker_span, neutralize_markdown};
 use regex::Regex;
 use serde_json::json;
 use std::collections::HashMap;
@@ -222,6 +222,37 @@ fn is_traditional_chinese(text: &str) -> bool {
     !text.chars().any(|c| is_kana(c) || SIMPLIFIED_ONLY.contains(c))
         && text.chars().any(|c| TRADITIONAL_ONLY.contains(c))
 }
+
+/// The feed's own headline, when it is Chinese and reads as a headline.
+///
+/// Rewriting one gains nothing and has reversed its meaning: 逃死 (spared the
+/// death penalty) shipped as 逃逸在即 on 2026-12-21, and 爆追截 (a police chase)
+/// as 發生追撞 (a collision) on 2026-12-25.
+///
+/// `None` leaves the model's text: another language, or a video title whose
+/// headline is buried in `#` tags. Unlike [`is_traditional_chinese`] this does
+/// not demand a [`TRADITIONAL_ONLY`] character, which one real title in eight
+/// lacks; a Simplified title missed here is converted with the whole digest.
+pub fn own_headline(source_title: &str) -> Option<&str> {
+    let mut s = title_without_source(source_title.trim()).trim();
+    // Section names and bylines after the headline: `…提速| 科技`, `…搖頭- 生活`.
+    while let Some((head, tail)) = s.rsplit_once("| ").or_else(|| s.rsplit_once("- ")) {
+        let tail = tail.trim();
+        if tail.chars().count() > OUTLET_TAIL_MAX || count_cjk(tail) < 2 {
+            break;
+        }
+        s = head.trim_end();
+    }
+    let foreign = s.chars().any(|c| is_kana(c) || SIMPLIFIED_ONLY.contains(c));
+    (!foreign && !s.contains('#') && count_cjk(s) >= OWN_HEADLINE_MIN_CJK && has_cjk_2_in_head(s))
+        .then_some(s)
+}
+
+/// The longest trailing section name or byline seen is 8 characters.
+const OUTLET_TAIL_MAX: usize = 8;
+
+/// Fewer ideographs than this is a site name or a fragment, not a headline.
+const OWN_HEADLINE_MIN_CJK: usize = 6;
 
 /// A model-written body judged degenerate against its source.
 struct Degenerate<'a> {

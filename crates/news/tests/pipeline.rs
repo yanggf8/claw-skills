@@ -241,6 +241,34 @@ fn notes_the_model_appends_to_its_picks_are_not_printed_as_news() {
     assert!(env.first("section_notes_dropped").is_some());
 }
 
+/// 2026-12-25 08:30: 追截 (a chase) shipped as 追撞 (a collision).
+#[test]
+fn a_chinese_headline_is_printed_as_its_outlet_wrote_it() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    const CHASE: [&str; 2] = [
+        "新加坡快速公路爆追截 警察擊斃巴士司機 - BBC",
+        "French president visits Beijing for climate talks - AFP",
+    ];
+    let section = || {
+        summarize_default_section("general", &items(&CHASE), DATE, &LinkMap::default(), &new_cache())
+    };
+    let want = (
+        vec![line("新加坡快速公路爆追截 警察擊斃巴士司機", 1), line("法國總統抵北京談氣候", 2)],
+        false,
+    );
+    let env = Env::new();
+    env.reply_default("- #1 新加坡高速公路發生追撞，警察擊斃巴士司機\n- #2 法國總統抵北京談氣候");
+    assert_eq!(section(), want);
+    drop(env);
+
+    // The same when the reply came back in English and was translated again.
+    let env = Env::new();
+    env.reply(1, "- #1 新加坡公路追撞\n- #2 French president visits Beijing")
+        .reply(2, "- #1 新加坡高速公路發生追撞\n- #2 法國總統抵北京談氣候");
+    assert_eq!(section(), want);
+    assert_eq!(env.calls(), 2);
+}
+
 #[test]
 fn the_collapse_runs_before_the_precheck_and_the_precheck_only_sees_survivors() {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -277,7 +305,7 @@ fn the_collapse_runs_before_the_precheck_and_the_precheck_only_sees_survivors() 
     assert_eq!(env.first("quality_tier2").unwrap()["checked"], 3);
 
     let body = lines.join("\n");
-    assert!(!body.contains("彭博爆美國晶片業拉警報"), "duplicate delivered: {body}");
+    assert!(!body.contains("彭博爆美國晶片業"), "duplicate delivered: {body}");
 }
 
 #[test]
@@ -318,8 +346,8 @@ fn a_pick_that_decodes_to_a_podcast_page_is_dropped_and_traced_as_media() {
     assert_eq!(t2["dropped"], 1, "{t2}");
     assert_eq!(t2["drop_reasons"]["media"], 1, "{t2}");
     let body = lines.join("\n");
-    assert!(!body.contains("記憶體股技術性熊市"), "media pick delivered: {body}");
-    assert!(body.contains("美半導體危機影響台積電美光三星"), "{body}");
+    assert!(!body.contains("集體陷技術性熊市"), "media pick delivered: {body}");
+    assert!(body.contains("台積電、美光、三星都難逃"), "{body}");
 }
 
 #[test]
@@ -362,6 +390,10 @@ fn an_empty_reply_falls_back_and_says_why() {
     );
 }
 
+/// What the translation pass is for: a Chinese headline never needs it.
+const ENGLISH_FIXTURE: [&str; 2] =
+    ["TSMC crisis deepens - Reuters", "Memory stocks enter bear market - Bloomberg"];
+
 #[test]
 fn an_english_reply_is_sent_back_for_translation_before_it_ships() {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -370,7 +402,7 @@ fn an_english_reply_is_sent_back_for_translation_before_it_ships() {
         .reply(2, "- #1 台積電危機加深\n- #2 記憶體股進入熊市");
     let (lines, used_fallback) = summarize_default_section(
         "tech",
-        &items(&TECH_FIXTURE),
+        &items(&ENGLISH_FIXTURE),
         DATE,
         &LinkMap::default(),
         &new_cache(),
@@ -391,7 +423,7 @@ fn a_failed_translation_falls_back_rather_than_shipping_english() {
         .reply(2, "still english, no markers");
     let (_, used_fallback) = summarize_default_section(
         "tech",
-        &items(&TECH_FIXTURE),
+        &items(&ENGLISH_FIXTURE),
         DATE,
         &LinkMap::default(),
         &new_cache(),
@@ -741,13 +773,14 @@ fn a_rejected_custom_topic_reply_is_recorded_verbatim() {
 // ── the reformat retry: a rewritten prompt for a wrong-shaped reply ──────────
 
 /// Eight unrelated headlines, so nothing collapses and nothing is refilled.
+/// The two the replies pick are English: a Chinese one is printed as written.
 const GENERAL_FIXTURE: [&str; 8] = [
     "氣象署：北部午後雷陣雨 高溫上看32度 - 中央社",
-    "行政院拍板明年度總預算 歲出破三兆元 - 公視新聞",
+    "Cabinet approves record budget for next year - Focus Taiwan",
     "聯準會維持利率不變 鮑爾示警通膨 - 經濟日報",
     "花蓮外海規模5.8地震 無人傷亡 - 自由時報",
     "英國首相宣布提前大選 - BBC中文",
-    "法國總統訪問北京 會談聚焦氣候 - 法新社",
+    "French president visits Beijing for climate talks - AFP",
     "東京奧運場館改建案流標 - 日經中文網",
     "高鐵票價明年春節前調漲 - 聯合報",
 ];
@@ -1381,8 +1414,8 @@ fn a_leading_orphan_tool_call_tag_is_stripped_and_costs_no_retry() {
         lines,
         vec![
             line("法國總統抵北京談氣候", 6),
-            line("北部午後雷陣雨", 1),
-            line("花蓮外海地震", 4),
+            line("氣象署：北部午後雷陣雨 高溫上看32度", 1),
+            line("花蓮外海規模5.8地震 無人傷亡", 4),
         ]
     );
     assert!(!used_fallback);
