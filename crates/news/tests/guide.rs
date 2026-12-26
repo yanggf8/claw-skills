@@ -45,7 +45,10 @@ fn write_config(env: &Env, base: &str) {
         "name": "主播", "feed_url": format!("{base}/channel"), "title_prefix": "AI 日報",
         "channel_url": format!("{base}/videos"),
         "skip_chapters": ["開場", "結尾"],
-        "search": [{"kind": "hn", "url": format!("{base}/hn/{{q}}")}],
+        "search": [
+            {"kind": "hn", "url": format!("{base}/hn/{{q}}")},
+            {"kind": "papers", "url": format!("{base}/papers/{{q}}")}
+        ],
         "supplement_max": 1, "supplement_focus": "台灣",
         "reviewer": {"command": "/nonexistent", "model": "m", "timeout_secs": 5}
     });
@@ -99,6 +102,7 @@ fn an_official_page_about_something_else_loses_to_the_page_naming_the_story() {
         "guide_match" => "1 | 2,3,1",
         "guide_write" => "1 | 筆記公開 | 共 222 篇",
         "guide_check" => "1 | OK",
+        "guide_same" => "1 | SAME",
         "guide_review" => APPROVED,
         // Its only candidate was taken by the topic, so nobody asks for more.
         v => panic!("unexpected variant {v}"),
@@ -131,6 +135,7 @@ fn a_supplement_page_retelling_a_topic_is_left_out() {
         "guide_write" if p.contains("立法院三讀") => "1 | 資安新法三讀 | 立法院已經通過",
         "guide_write" => "1 | 火箭上市 | 火箭已經推出",
         "guide_check" => "1 | OK",
+        "guide_same" => "1 | SAME",
         "guide_review" => APPROVED,
         v => panic!("unexpected variant {v}"),
     }.into()));
@@ -222,10 +227,74 @@ fn a_paper_is_searched_by_its_name_and_beats_the_second_hand_site() {
         "guide_match" => "1 | 1",
         "guide_write" => "1 | 機器人論文 | 程式會寫動作",
         "guide_check" => "1 | OK",
+        "guide_same" => "1 | SAME",
         "guide_review" => APPROVED,
         v => panic!("unexpected variant {v}"),
     }.into()));
     assert!(text.contains("/simon)"), "{text}");
+}
+
+#[test]
+fn a_page_telling_another_story_gives_way_to_the_next_one_that_tells_it() {
+    let env = Env::new();
+    let episode = channel("AI 日報 11/17", PUBLISHED, "00:12 Acme 在 Rocket 寫 no");
+    let stub = Stub::start(|base| vec![
+        ("/channel", ok(&episode)),
+        ("/hn/Acme%20Rocket", ok(&format!(
+            r#"{{"hits":[{{"title":"Acme Rocket ranking","url":"{base}/ranking"}},
+{{"title":"Acme Rocket said no","url":"{}/story"}}]}}"#, base.replace("127.0.0.1", "localhost")))),
+        ("/ranking", ok(&article("Acme Rocket tops the ranking"))),
+        ("/story", ok(&article("Acme Rocket wrote a section saying no"))),
+        ("/feed", ok(&fresh_rss(&[]))),
+    ]);
+    let judged = |both_wrong: bool| run(&env, &stub, &|v, p| Some(match v {
+        "guide_queries" => "1 | Acme Rocket",
+        "guide_match" => "1 | 1,2",
+        "guide_same" if both_wrong || p.contains("tops the ranking") => "1 | OTHER | 排行榜",
+        "guide_same" => "1 | SAME",
+        "guide_write" => "1 | 火箭拒絕 | 火箭寫了一段拒絕",
+        "guide_check" => "1 | OK",
+        "guide_review" => APPROVED,
+        v => panic!("unexpected variant {v}"),
+    }.into())).2;
+    let text = judged(false);
+    assert!(text.contains("/story)") && !text.contains("/ranking"), "{text}");
+    // None tells it: better no source than the wrong one.
+    let text = judged(true);
+    assert!(text.contains("寫 no：❌ 沒找到可靠來源"), "{text}");
+}
+
+#[test]
+fn a_paper_whose_report_cannot_be_read_is_found_by_the_name_in_its_headline() {
+    let env = Env::new();
+    let episode = channel("AI 日報 11/17", PUBLISHED, "00:12 論文：寫遊戲的 AI 弄壞舊功能");
+    let now = jiff::Timestamp::now();
+    let stub = Stub::start(|base| {
+        // Nine older papers rank above the new one.
+        let older = r#"{"paper":{"id":"2501.00078","title":"Old","publishedAt":"2025-01-01T00:00:00.000Z"}},"#.repeat(9);
+        vec![
+            ("/channel", ok(&episode)),
+            ("/hn/game%20regression", ok(&format!(
+                r#"{{"hits":[{{"title":"GameBench: half of games break - MLQ","url":"{base}/blocked"}}]}}"#))),
+            ("/papers/game%20regression", ok("[]")),
+            ("/papers/GameBench", ok(&format!(
+                r#"[{older}{{"paper":{{"id":"2612.41291","title":"GameBench:\n Evaluating","publishedAt":"{now}"}}}}]"#))),
+            ("/feed", ok(&fresh_rss(&[]))),
+        ]
+    });
+    let matching = std::sync::Mutex::new(Vec::new());
+    run(&env, &stub, &|v, p| Some(match v {
+        "guide_queries" => "1 | game regression",
+        "guide_match" => {
+            matching.lock().unwrap().push(p.to_string());
+            if p.contains("(1) GameBench: half") { "1 | 1" } else { "1 | NONE" }
+        }
+        v => panic!("unexpected variant {v}"),
+    }.into()));
+    let asked = matching.into_inner().unwrap();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(asked[1].contains("(1) GameBench: Evaluating - arXiv"), "{}", asked[1]);
+    assert!(!asked[1].contains("Old - arXiv"), "{}", asked[1]);
 }
 
 #[test]
@@ -398,6 +467,7 @@ fn answers(variant: &str, prompt: &str) -> Option<String> {
         "guide_match" => "題目 1 | 1,2\n題目 2 | NONE",
         "guide_supplement" => "2,1",
         "guide_check" => "1 | OK",
+        "guide_same" => "1 | SAME",
         "guide_review" => APPROVED,
         "guide_rewrite" => "1 | NO",
         "guide_write" if prompt.contains("Acme") => "1 | Acme 火箭上市 | 搭載 3000 具引擎",
