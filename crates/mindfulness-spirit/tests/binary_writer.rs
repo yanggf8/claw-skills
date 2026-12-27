@@ -17,7 +17,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 static SEQ: AtomicUsize = AtomicUsize::new(0);
 
-const FEED: &str = r#"<?xml version="1.0"?><rss><channel><title>t</title><item><title>Fake headline</title><link>https://example.com/1</link><source>Example</source></item></channel></rss>"#;
+/// Two items whose links point back at the stub, which serves a readable page.
+fn feed(port: u16) -> String {
+    let item = |n: u8| {
+        format!("<item><title>Fake headline {n}</title><link>http://127.0.0.1:{port}/page{n}</link><source>Example</source></item>")
+    };
+    format!(
+        r#"<?xml version="1.0"?><rss><channel><title>t</title>{}{}</channel></rss>"#,
+        item(1),
+        item(2)
+    )
+}
 
 fn chmod755(path: &Path) {
     #[cfg(unix)]
@@ -33,7 +43,7 @@ fn write_exe(path: &Path, script: &str) {
     chmod755(path);
 }
 
-/// A local stub serving `FEED` for every search. Returns its base URL; the
+/// A local stub serving the feed for every search and a page for its links. Returns its base URL; the
 /// listener thread serves until the process ends (each test binds its own
 /// ephemeral port, so nothing leaks between tests).
 fn serve_feed() -> String {
@@ -44,6 +54,12 @@ fn serve_feed() -> String {
             let Ok(mut stream) = stream else { break };
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut line = String::new();
+            let _ = reader.read_line(&mut line);
+            let body = if line.contains("/page") {
+                format!("<p>{}</p>", "readable words ".repeat(100))
+            } else {
+                feed(port)
+            };
             loop {
                 line.clear();
                 match reader.read_line(&mut line) {
@@ -55,8 +71,8 @@ fn serve_feed() -> String {
             let _ = stream.write_all(
                 format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: application/rss+xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    FEED.len(),
-                    FEED
+                    body.len(),
+                    body
                 )
                 .as_bytes(),
             );
@@ -67,18 +83,20 @@ fn serve_feed() -> String {
 }
 
 /// One full `write` of the real binary against fakes; returns
-/// (stdout, stderr, exit code, first spawned nullclaw argv as logged lines).
+/// (stdout, stderr, exit code, the writer's nullclaw argv as logged lines).
 fn run_pinned(config_section: &str) -> (String, String, i32, Vec<String>) {
-    let (stdout, stderr, code, call, ledger) = run_with_publish(config_section, "exit 0");
+    let (stdout, stderr, code, call, ledger) =
+        run_with_publish(config_section, "S1 | opinion", "exit 0");
     assert_eq!(ledger, "", "a clean publish leaves no ledger record");
     (stdout, stderr, code, call)
 }
 
 /// As `run_pinned`, with `publish` as the shell the fake persona-core runs
-/// for `columns installments publish`. Also returns the failure ledger's
+/// for `columns installments publish` and `ruling` as the fact checker's reply. Also returns the failure ledger's
 /// text, empty when no ledger was written.
 fn run_with_publish(
     config_section: &str,
+    ruling: &str,
     publish: &str,
 ) -> (String, String, i32, Vec<String>, String) {
     let root = std::env::temp_dir().join(format!(
@@ -103,12 +121,20 @@ fn run_with_publish(
     std::fs::create_dir_all(&prompts).unwrap();
     std::fs::write(
         prompts.join("writer.md.tmpl"),
-        "voice {persona_voice_block}\nstyle {style_block}\nsig {signature_block}\nhist {history_block}\ntopic {topic_block}\nitems\n{prompt_items}\n",
+        "voice {persona_voice_block}\nstyle {style_block}\nhist {history_block}\ntopic {topic_block}\nWRITE\n{sources}\n",
     )
     .unwrap();
+    for (name, body) in [
+        ("queries", "QUERIES {{TOPIC}}"),
+        ("select", "SELECT {{TOPIC}} {{ITEMS}}"),
+        ("factcheck", "FACTCHECK {{SOURCES}} {{ARTICLE}}"),
+        ("rewrite", "REWRITE {{PROBLEMS}} {{SOURCES}} {{ARTICLE}}"),
+    ] {
+        std::fs::write(prompts.join(format!("{name}.md.tmpl")), body).unwrap();
+    }
     std::fs::write(
         prompts.join("checklist.md.tmpl"),
-        "review this:\n{{WRITER_OUTPUT}}\n",
+        "review this:\n{{SOURCES}}\n{{WRITER_OUTPUT}}\n",
     )
     .unwrap();
 
@@ -122,8 +148,14 @@ fn run_with_publish(
              i=0\n\
              for a in \"$@\"; do printf 'arg%s=%s\\n' \"$i\" \"$a\" >> '{log}'; i=$((i + 1)); done\n\
              printf 'call-end\\n' >> '{log}'\n\
-             printf '這是假文章內容，長度足夠通過審查。\\n第二行假文章內容。\\n'\n",
-            log = argv_log.display()
+             case \"$*\" in\n\
+               *QUERIES*) printf 'Q: topic words\\n' ;;\n\
+               *SELECT*) printf '1,2\\n' ;;\n\
+               *FACTCHECK*) printf '{ruling}\\n' ;;\n\
+               *) printf '# {article}。\\n' ;;\n\
+             esac\n",
+            log = argv_log.display(),
+            article = "想".repeat(1300)
         ),
     );
 
@@ -165,14 +197,16 @@ fn run_with_publish(
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
     let code = out.status.code().unwrap_or(-1);
     let log = std::fs::read_to_string(&argv_log).unwrap_or_default();
-    let first_call: Vec<String> = log
+    let writer_call: Vec<String> = log
+        .split("call-end\n")
+        .find(|c| c.contains("WRITE\n"))
+        .unwrap_or_default()
         .lines()
-        .take_while(|l| *l != "call-end")
         .map(str::to_string)
         .collect();
     let ledger = std::fs::read_to_string(skill.join("publish-failures.jsonl")).unwrap_or_default();
     let _ = std::fs::remove_dir_all(&root);
-    (stdout, stderr, code, first_call, ledger)
+    (stdout, stderr, code, writer_call, ledger)
 }
 
 fn arg_values(call: &[String]) -> Vec<String> {
@@ -181,15 +215,11 @@ fn arg_values(call: &[String]) -> Vec<String> {
         .collect()
 }
 
-const BASE: &str = r#"{"persona_slug":"ping-w","column_slug":"machine-and-cushion"}"#;
+const BASE: &str = r#"{"persona_slug":"ping-w","column_slug":"machine-and-cushion","checklist_provider":"check-provider","checklist_model":"check-model","writer_provider":"pin-provider","writer_model":"pin-model"}"#;
 
 #[test]
 fn with_a_writer_configured_the_spawned_argv_carries_provider_and_model() {
-    let section = BASE.replace(
-        "}",
-        r#","writer_provider":"pin-provider","writer_model":"pin-model"}"#,
-    );
-    let (stdout, stderr, code, call) = run_pinned(&section);
+    let (stdout, stderr, code, call) = run_pinned(BASE);
     assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
     assert!(stdout.contains("[skill-status:ok]"), "stdout: {stdout}");
     assert!(
@@ -205,16 +235,13 @@ fn with_a_writer_configured_the_spawned_argv_carries_provider_and_model() {
 }
 
 #[test]
-fn without_a_writer_the_spawned_argv_carries_no_provider_or_model() {
-    let (stdout, stderr, code, call) = run_pinned(BASE);
-    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
-    assert!(stdout.contains("[skill-status:ok]"), "stdout: {stdout}");
-    assert!(stdout.contains("Writer: default model"), "stdout: {stdout}");
-    let args = arg_values(&call);
-    assert!(args.iter().any(|a| a == "--isolated"), "argv: {args:?}");
-    assert!(!args.iter().any(|a| a == "--provider"), "argv: {args:?}");
-    assert!(!args.iter().any(|a| a == "--model"), "argv: {args:?}");
-    assert!(!args.iter().any(|a| a == "pin-provider"), "argv: {args:?}");
+fn a_run_without_a_named_writer_refuses_to_start() {
+    let (_, stderr, code, call) = run_pinned(
+        r#"{"persona_slug":"ping-w","checklist_provider":"check-provider","checklist_model":"check-model"}"#,
+    );
+    assert_eq!(code, 1);
+    assert!(stderr.contains("writer_model are required"), "{stderr}");
+    assert!(call.is_empty(), "{call:?}");
 }
 
 /// The wiring in `main.rs`: a failed publish is recorded beside
@@ -224,6 +251,7 @@ fn without_a_writer_the_spawned_argv_carries_no_provider_or_model() {
 fn a_failed_publish_is_recorded_and_still_exits_with_its_own_code() {
     let (stdout, stderr, code, _, ledger) = run_with_publish(
         BASE,
+        "S1 | opinion",
         "printf 'persona-core: transient: dev.to API returned HTTP 503\\n' >&2; exit 75",
     );
     assert_eq!(code, 75, "stdout: {stdout}\nstderr: {stderr}");
@@ -251,6 +279,7 @@ fn a_failed_publish_is_recorded_and_still_exits_with_its_own_code() {
 fn a_telegram_degraded_publish_is_recorded_and_still_succeeds() {
     let (stdout, stderr, code, _, ledger) = run_with_publish(
         BASE,
+        "S1 | opinion",
         "printf 'published: 42\\ntelegram-degraded=Telegram API returned HTTP 502\\n'",
     );
     assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
@@ -259,4 +288,38 @@ fn a_telegram_degraded_publish_is_recorded_and_still_succeeds() {
     let r: serde_json::Value = serde_json::from_str(ledger.trim()).unwrap();
     assert_eq!(r["failure_class"], "telegram_degraded", "{r}");
     assert_eq!(r["exit"], 0, "{r}");
+}
+
+/// The point of the whole gate: a sentence nobody could settle, and the
+/// article is neither stored nor sent.
+#[test]
+fn an_article_that_fails_the_check_twice_is_not_published() {
+    let (stdout, stderr, code, _, _) = run_with_publish(
+        BASE,
+        "S1 | bad | wrong name",
+        "printf 'publish was called\\n' >&2",
+    );
+    assert_eq!(code, 1, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(stderr.contains("ERROR: not published"), "stderr: {stderr}");
+    assert!(!stdout.contains("Prepared installment"), "stdout: {stdout}");
+    assert!(!stderr.contains("publish was called"), "stderr: {stderr}");
+    assert!(!stdout.contains("[skill-status:ok]"), "stdout: {stdout}");
+}
+
+#[test]
+fn a_run_without_a_fact_checker_refuses_to_start() {
+    let (_, stderr, code, call) =
+        run_pinned(r#"{"persona_slug":"ping-w","column_slug":"machine-and-cushion"}"#);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("checklist_model are required"), "{stderr}");
+    assert!(call.is_empty(), "{call:?}");
+}
+
+#[test]
+fn the_writer_may_not_check_itself() {
+    let section = BASE.replace("pin-", "check-");
+    let (_, stderr, code, call) = run_pinned(&section);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("must differ"), "{stderr}");
+    assert!(call.is_empty(), "{call:?}");
 }

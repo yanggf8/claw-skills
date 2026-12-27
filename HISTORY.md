@@ -9,6 +9,25 @@ this file is only the record of what changed and why.
 
 ---
 
+## mindfulness-spirit: nothing goes out unchecked (2026-12-28)
+
+The first four articles of 有情之問 went out with source errors: a wrong pope, two unrelated
+reports told as one event, a quote linked to a paper that does not contain it, a series of
+meetings told as a single one. The writer had only ever seen headlines and Google News redirect
+links; the checklist pass edited style and could not have known. Asking the operator to read each
+article first was rejected: that is the work the job exists to remove.
+
+The writer now gets the full text of up to five reports chosen for the week's topic, and every
+sentence is checked against them (see `mindfulness-spirit/SKILL.md`, Flow). Accepted against the
+four original articles, each with the sources it had cited: all four were refused and each known
+error was named. An independent review then found ways past the gate (a missing title replaced by the unchecked plan
+title, contradictory or half-parsed rulings read as passes), now closed. An article that passed was given eight planted errors (names, numbers, a
+swapped speaker, a reversed finding, an invented scripture quote): eight of eight were caught,
+and the unaltered text passed again.
+
+- Evidence was first looked up in the body text alone, so every correctly quoted headline failed.
+- nullclaw's default output cap cut the checker's reply; a cut reply is a failed check, not a pass.
+
 ## Finance alerts: fewer messages, tied to the written review (2026-12-24)
 
 About 41 finance messages a week went out and the weekly review used almost none of them.

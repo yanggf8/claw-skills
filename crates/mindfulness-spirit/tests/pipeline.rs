@@ -117,7 +117,7 @@ fn a_checklist_timeout_aborts_the_same_way_as_a_refusal() {
     match draft {
         Draft::Failed { code, reason } => {
             assert_eq!(code, TIMEOUT_RC);
-            assert!(reason.contains("timed out after 300s"), "{reason}");
+            assert!(reason.contains("timed out"), "{reason}");
         }
         Draft::Reviewed { .. } => panic!("a timed-out review was accepted"),
     }

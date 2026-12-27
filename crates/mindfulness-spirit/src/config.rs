@@ -32,6 +32,10 @@ pub struct Settings {
     /// reviewer it is the fallback reviewer, so the writer's model is tried
     /// second there too.
     pub writer: Option<ModelChoice>,
+    /// The Telegram chat told when a week's article is held back, and the
+    /// nullclaw account that sends it.
+    pub notify_chat_id: Option<String>,
+    pub notify_account: Option<String>,
 }
 
 /// A `--provider` / `--model` pair handed to `nullclaw agent`.
@@ -108,7 +112,17 @@ pub fn settings_from(config: &serde_json::Value) -> Result<Settings, String> {
             .map(str::to_string),
         reviewer,
         writer,
+        notify_chat_id: text_key(raw, "notify_chat_id"),
+        notify_account: text_key(raw, "notify_account"),
     })
+}
+
+fn text_key(raw: Option<&serde_json::Value>, key: &str) -> Option<String> {
+    raw.and_then(|r| r.get(key))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
 }
 
 /// A `--provider` / `--model` pair out of the section, or `None` when neither

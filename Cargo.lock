@@ -1311,7 +1311,9 @@ name = "mindfulness-spirit"
 version = "0.1.0"
 dependencies = [
  "claw-core",
+ "news",
  "quick-xml",
+ "regex",
  "serde_json",
 ]
 

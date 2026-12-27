@@ -2,6 +2,8 @@
 
 use crate::agent::{self, Output};
 use crate::config::ModelChoice;
+use crate::fulltext::{self, Source};
+use crate::verify::{self, Problem};
 use claw_core::sanitize::strip_agent_artifacts;
 
 /// The outcome of the two agent passes.
@@ -245,8 +247,126 @@ fn too_short(body: &str, draft: &str) -> Option<String> {
     None
 }
 
+const CHECK_MAX_TOKENS: u32 = 32_000;
+const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(420);
+
+/// Less than this is what is left after the unsupported parts came out, not an
+/// article.
+pub const MIN_BODY_CHARS: usize = 1200;
+
+/// Check, correct once, check again.
+///
+/// `Ok` is the text of the pass that came back clean. `Err` is the reason
+/// nothing may be published; there is no third outcome.
+pub fn verified(
+    body: &str,
+    sources: &[Source],
+    factcheck_template: &str,
+    rewrite_template: &str,
+    checker: &dyn Fn(&str) -> Output,
+    rewrite: &dyn Fn(&str) -> Output,
+    record: &dyn Fn(&str, &str) -> Result<(), String>,
+) -> Result<String, String> {
+    let keep = |name: &str, text: &str| record(name, text).map_err(|e| format!("{name}: {e}"));
+    let check = |n: usize, text: &str| -> Result<Vec<Problem>, String> {
+        let (problems, reply) = factcheck(factcheck_template, text, sources, checker)?;
+        keep(&format!("factcheck-{n}.txt"), &reply)?;
+        keep(&format!("problems-{n}.txt"), &verify::list(&problems))?;
+        Ok(problems)
+    };
+
+    let problems = check(1, body)?;
+    if problems.is_empty() {
+        return long_enough(body);
+    }
+    let prompt = crate::prompt::splice(
+        rewrite_template,
+        &[
+            ("PROBLEMS", &verify::list(&problems)),
+            ("SOURCES", &fulltext::prompt_block(sources)),
+            ("ARTICLE", body),
+        ],
+    )?;
+    let reply = rewrite(&prompt);
+    keep("rewrite.md", &reply.stdout)?;
+    keep("rewrite.stderr", &reply.stderr)?;
+    if reply.code != 0 {
+        return Err(format!("rewrite failed: {}", reply.failure_reason()));
+    }
+    let fixed = strip_agent_artifacts(&reply.stdout, false);
+    let left = check(2, &fixed)?;
+    if left.is_empty() {
+        return long_enough(&fixed);
+    }
+    Err(format!(
+        "重寫一次後還有 {} 句查核不過：\n{}",
+        left.len(),
+        verify::list(&left)
+    ))
+}
+
+fn long_enough(body: &str) -> Result<String, String> {
+    let n = verify::without_signature(body).chars().count();
+    if n < MIN_BODY_CHARS {
+        return Err(format!("查核後只剩 {n} 字，太短"));
+    }
+    Ok(body.to_string())
+}
+
+/// The checked body with the persona's signature and the AI note under it.
+/// The program writes both, after the check, so no model can alter them.
+pub fn sign(body: &str, signature: &str, checker: &ModelChoice) -> String {
+    let mut note = "本文由 AI 起草，並由程式與另一個 AI 模型逐句對照來源查核後自動發布。".to_string();
+    if checker.model.contains("claude") && (body.contains("Anthropic") || body.contains("Claude")) {
+        note.push_str("負責查核的 Claude 是 Anthropic 開發的模型，而本文談到 Anthropic。");
+    }
+    format!(
+        "{}\n\n---\n\n{}\n\n*{note}*\n",
+        verify::without_signature(body),
+        signature.trim()
+    )
+}
+
+/// One checking pass: the unsettled sentences and the checker's raw reply.
+///
+/// `Err` means the check itself did not happen, which is never a pass.
+pub fn factcheck(
+    template: &str,
+    article: &str,
+    sources: &[Source],
+    checker: &dyn Fn(&str) -> Output,
+) -> Result<(Vec<Problem>, String), String> {
+    let article = verify::without_signature(article);
+    let sentences = verify::sentences(article);
+    let prompt = crate::prompt::splice(
+        template,
+        &[
+            ("SOURCES", &fulltext::prompt_block(sources)),
+            ("ARTICLE", &verify::numbered(&sentences)),
+        ],
+    )?;
+    let reply = checker(&prompt);
+    if reply.code != 0 {
+        return Err(format!("fact checker failed: {}", reply.failure_reason()));
+    }
+    let mut problems = verify::shape_problems(article);
+    problems.extend(verify::problems(&sentences, sources, &reply.stdout));
+    Ok((problems, reply.stdout))
+}
+
 pub fn run_agent(prompt: &str) -> Output {
     agent::run(prompt, agent::TIMEOUT, None)
+}
+
+/// The checking model: one ruling per sentence with quoted evidence is several
+/// times the length of the article, so nullclaw's default output cap cuts it.
+pub fn run_checker_on(choice: ModelChoice) -> impl Fn(&str) -> Output {
+    move |prompt| {
+        let mut args = agent::args(prompt, Some(&choice));
+        let at = args.len() - 2;
+        args.splice(at..at, ["--max-tokens".into(), CHECK_MAX_TOKENS.to_string()]);
+        agent::run_args(&args, CHECK_TIMEOUT)
+    }
 }
 
 pub fn run_agent_on(choice: ModelChoice) -> impl Fn(&str) -> Output {

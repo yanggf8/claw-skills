@@ -49,3 +49,25 @@ pub fn render(template: &str, values: &BTreeMap<&str, String>) -> Result<String,
 pub fn checklist(template: &str, writer_output: &str) -> String {
     template.replace(WRITER_OUTPUT, writer_output)
 }
+
+/// Replace `{{NAME}}` markers with text a model or a web page wrote.
+///
+/// One pass over the template, so a marker inside a spliced value stays text.
+pub fn splice(template: &str, values: &[(&str, &str)]) -> Result<String, String> {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open) = rest.find("{{") {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 2..];
+        let close = after.find("}}").ok_or("unbalanced '{{' in template")?;
+        let name = &after[..close];
+        let value = values
+            .iter()
+            .find(|(n, _)| *n == name)
+            .ok_or_else(|| format!("template asks for unknown marker {{{{{name}}}}}"))?;
+        out.push_str(value.1);
+        rest = &after[close + 2..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
