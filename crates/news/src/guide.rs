@@ -530,33 +530,49 @@ fn host_label(url: &str) -> String {
 
 /// Open one candidate; `None` unless a reader could open and read it too.
 fn open(it: &Item) -> Option<Page> {
+    read_page(it)
+        .map_err(|why| log_trace("guide_page_unusable",
+            json!({"title": it.title, "url": it.link, "reason": why})))
+        .ok()
+}
+
+/// The page behind a candidate, or why it cannot be used.
+fn read_page(it: &Item) -> Result<Page, String> {
     let decoded;
     let link = if it.link.contains("://news.google.com/") {
         let limit = Duration::from_secs_f64(precheck_decode_timeout());
-        decoded = decode_google_news_url(&it.link, limit)?;
+        decoded = decode_google_news_url(&it.link, limit).ok_or("google link not decoded")?;
         decoded.as_str()
     } else {
         it.link.as_str()
     };
-    let link = publisher_link(Some(link)).filter(|l| !url_is_media(l))?;
-    let (html, final_url) = http_get(link, HTTP_TIMEOUT).ok()?;
-    let host = split_url(&final_url).map(|(h, _, _)| h)?;
-    if quality::host_is_deny(&host)
-        || quality::host_is_paywall(&host)
-        || quality::declares_not_free(&html)
-    {
-        return None;
+    let link = publisher_link(Some(link)).ok_or("not a publisher link")?;
+    if url_is_media(link) {
+        return Err(format!("media: {link}"));
     }
+    let (html, final_url) = http_get(link, HTTP_TIMEOUT).map_err(|e| format!("fetch: {e}: {link}"))?;
+    let host = split_url(&final_url).map(|(h, _, _)| h).ok_or("no host")?;
     let text = page_text(&html);
-    if text.chars().count() < MIN_BODY_CHARS
+    let refused = if quality::host_is_deny(&host) {
+        Some("denied host")
+    } else if quality::host_is_paywall(&host)
+        || quality::declares_not_free(&html)
         || quality::text_has_paywall_marker(&text)
-        || quality::is_challenge(&text)
     {
-        return None;
+        Some("paywall")
+    } else if quality::is_challenge(&text) {
+        Some("bot check")
+    } else if text.chars().count() < MIN_BODY_CHARS {
+        Some("too short")
+    } else {
+        None
+    };
+    if let Some(why) = refused {
+        return Err(format!("{why}: {final_url}"));
     }
     let url = publisher_link(Some(&final_url)).unwrap_or(link).to_string();
     let full = format!("{text}\n{}", quality::strip_html(&html));
-    Some(Page { label: host_label(&url), url, text, full, cites: cited(&html), report: None })
+    Ok(Page { label: host_label(&url), url, text, full, cites: cited(&html), report: None })
 }
 
 /// Links to papers and repositories in a page, first mention first.

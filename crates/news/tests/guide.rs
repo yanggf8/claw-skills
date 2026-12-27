@@ -306,6 +306,42 @@ fn a_page_telling_another_story_gives_way_to_the_next_one_that_tells_it() {
 }
 
 #[test]
+fn a_report_with_a_chart_placeholder_is_read_and_a_bot_check_is_recorded() {
+    let env = Env::new();
+    let episode = channel("AI 日報 11/17", PUBLISHED, "00:12 Acme 發表 Rocket");
+    let check = format!("<p>Just a moment... Enable JavaScript and cookies to continue. {}</p>", "Please wait. ".repeat(20));
+    let report = format!("{}<p>Enable JavaScript to see an interactive visualization.</p>",
+        article("Acme shipped Rocket with 3,000 engines"));
+    let stub = Stub::start(|base| vec![
+        ("/channel", ok(&episode)),
+        ("/hn/Acme%20Rocket", ok(&format!(
+            r#"{{"hits":[{{"title":"Acme Rocket check","url":"{base}/check"}},
+{{"title":"Acme Rocket gone","url":"{base}/gone"}},
+{{"title":"Acme Rocket report","url":"{base}/report"}},
+{{"title":"Acme Rocket retold","url":"{}/retold"}}]}}"#, base.replace("127.0.0.1", "localhost")))),
+        ("/check", ok(&check)),
+        ("/report", ok(&report)),
+        ("/retold", ok(&article("Acme shipped Rocket with 3,000 engines"))),
+        ("/feed", ok(&fresh_rss(&[]))),
+    ]);
+    let (_, _, text) = run(&env, &stub, &|v, _| Some(match v {
+        "guide_queries" => "1 | Acme Rocket",
+        "guide_match" => "1 | 1,2,3,4",
+        "guide_same" => "1 | SAME",
+        "guide_write" => "1 | Acme 火箭上市 | 搭載 3000 具引擎",
+        "guide_check" => "1 | OK",
+        "guide_review" => APPROVED,
+        v => panic!("unexpected variant {v}"),
+    }.into()));
+    assert!(text.contains("/report)") && !text.contains("/retold"), "{text}");
+    let log = std::fs::read_to_string(env.home.join(".nullclaw/skill-traces.jsonl")).unwrap();
+    let dropped: Vec<&str> = log.lines().filter(|l| l.contains("guide_page_unusable")).collect();
+    assert_eq!(dropped.len(), 2, "{dropped:?}");
+    assert!(dropped[0].contains("/check") && dropped[0].contains("bot check"), "{dropped:?}");
+    assert!(dropped[1].contains("/gone") && dropped[1].contains("fetch: "), "{dropped:?}");
+}
+
+#[test]
 fn a_paper_whose_report_cannot_be_read_is_found_by_the_name_in_its_headline() {
     let env = Env::new();
     let episode = channel("AI 日報 11/17", PUBLISHED, "00:12 論文：寫遊戲的 AI 弄壞舊功能");
