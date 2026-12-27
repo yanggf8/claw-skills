@@ -166,6 +166,47 @@ fn a_dead_feed_falls_back_to_the_channel_pages() {
     assert!(text.contains("/rocket)"), "{text}");
 }
 
+#[test]
+fn an_article_printed_in_the_last_two_days_is_not_a_supplement_again() {
+    let env = Env::new();
+    let stub = site(channel("AI 日報 11/17", PUBLISHED, CHAPTERS));
+    let earlier = |day: &str| path(&env).with_file_name(format!("{day}-guide.md"));
+    std::fs::create_dir_all(path(&env).parent().unwrap()).unwrap();
+    let printed = format!("1. *Another heading*\nText. [host]({}/law)\n", stub.base);
+    // Three days ago is no longer recent.
+    std::fs::write(earlier("2026-11-14"), &printed).unwrap();
+    let (_, _, text) = run(&env, &stub, &answers);
+    assert!(text.contains("/law)"), "{text}");
+    std::fs::write(earlier("2026-11-15"), &printed).unwrap();
+    let (_, _, text) = run(&env, &stub, &|v, p| match v {
+        "guide_supplement" => {
+            assert!(p.contains("工研院") && !p.contains("立法院"), "{p}");
+            Some("1 | 1".into())
+        }
+        _ => answers(v, p),
+    });
+    assert!(!text.contains("/law)"), "{text}");
+}
+
+#[test]
+fn a_reply_without_an_answer_is_asked_for_once_more() {
+    const TOOL_CALL: &str = "<TOOL_CALL>\n{\"name\": \"file_read\", \"arguments\": {\"path\": \"SOUL.md\"}}\n</TOOL_CALL>";
+    for variant in ["guide_queries", "guide_match", "guide_supplement"] {
+        let env = Env::new();
+        let stub = site(channel("AI 日報 11/17", PUBLISHED, CHAPTERS));
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let (_, out, text) = run(&env, &stub, &|v, p| {
+            if v == variant && calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                return Some(TOOL_CALL.into());
+            }
+            answers(v, p)
+        });
+        assert!(calls.into_inner() >= 2, "{variant}");
+        assert_eq!(out, markers("ok"), "{variant}: {text}");
+        assert!(text.contains("/rocket)") && text.contains("/law)"), "{variant}: {text}");
+    }
+}
+
 const APPROVED: &str = "1 | OK\n2 | OK";
 
 /// Story 1 is the Acme topic, story 2 the one supplement.

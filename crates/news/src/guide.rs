@@ -708,9 +708,23 @@ struct Plan {
     stars: Vec<usize>,
 }
 
+/// Ask, and ask once more when the reply holds nothing `parse` can use. The
+/// writing model at times sends only a tool call it cannot make: on 2026-12-27
+/// that was the whole second search for three topics.
+///
+/// A call that failed is not repeated: it may have used up its whole timeout.
+fn ask_usable<T>(ask: &Ask, variant: &str, prompt: &str, parse: impl Fn(&str) -> Option<T>) -> Option<T> {
+    let parsed = parse(&ask(variant, prompt)?);
+    if parsed.is_some() {
+        return parsed;
+    }
+    log_trace("guide_asked_again", json!({"variant": variant}));
+    parse(&ask(variant, prompt)?)
+}
+
 fn plan(topics: &[String], ask: &Ask) -> Plan {
     let list: Vec<String> = topics.iter().enumerate().map(|(i, t)| format!("{}. {t}", i + 1)).collect();
-    let answer = ask("guide_queries", &format!(
+    let (answer, fields) = ask_usable(ask, "guide_queries", &format!(
         "以下是今天的 AI 新聞題目：\n{}\n\n\
 為每一題寫一組英文搜尋關鍵字，用來找原始公告或報導。只放 2 到 5 個最能辨識這件事的字，\
 產品名、公司名、人名照原樣放最前面，不要加年份或 news 這類字。\n\
@@ -718,8 +732,7 @@ fn plan(topics: &[String], ask: &Ask) -> Plan {
 只輸出以下格式，不要解釋。第一行是最值得看的題號，之後每題一行：\n\
 STAR | 題號,題號\n\
 題號 | 英文關鍵字", list.join("\n"),
-    )).unwrap_or_default();
-    let fields = numbered_fields(&answer);
+    ), |a| Some((a.to_string(), numbered_fields(a))).filter(|(_, f)| !f.is_empty())).unwrap_or_default();
     let stars = answer.lines()
         .find_map(|l| l.trim().strip_prefix("STAR"))
         .map(|l| ids(l).into_iter().take(2).collect())
@@ -805,13 +818,13 @@ fn matched(topics: &[String], found: &[Vec<Item>], ask: &Ask) -> Vec<Vec<Item>> 
                 blocks.push_str(&format!("  ({}) {}\n", n + 1, it.title));
             }
         }
-        ask("guide_match", &format!(
+        ask_usable(ask, "guide_match", &format!(
             "以下每個題目底下是搜尋到的候選網頁標題。挑出和題目講**同一件事**的候選，最多 8 個。\n\
 只是同一家公司或同一個主題但不是同一件事，不算。\n\
 排序：原始出處優先（官方公告、論文、GitHub、研究機構報告），再來是知名媒體，內容農場與彙整站最後。\n\n\
 {blocks}\n\
 只輸出每題一行，不要解釋：\n題號 | 候選編號,候選編號\n沒有符合的候選就寫：題號 | NONE",
-        )).map(|a| numbered_fields(&a)).unwrap_or_default()
+        ), |a| Some(numbered_fields(a)).filter(|f| !f.is_empty())).unwrap_or_default()
     });
     let mut merged: BTreeMap<usize, Vec<String>> = BTreeMap::new();
     answers.into_iter().for_each(|a| merged.extend(a));
@@ -836,7 +849,7 @@ fn pick_supplement(cfg: &GuideConfig, ours: &[Item], covered: &[String], recent:
         return Some(Vec::new());
     }
     let list: Vec<String> = ours.iter().enumerate().map(|(i, it)| format!("{}. {}", i + 1, it.title)).collect();
-    let answer = ask("guide_supplement", &format!(
+    ask_usable(ask, "guide_supplement", &format!(
         "以下是今天的 AI 新聞候選：\n{}\n\n\
 主要來源今天已經報過這些題目：\n{}\n\n\
 前兩天我們已經報過：\n{}\n\n\
@@ -851,17 +864,18 @@ fn pick_supplement(cfg: &GuideConfig, ours: &[Item], covered: &[String], recent:
         if recent.is_empty() { "（無）" } else { recent },
         cfg.supplement_max * 2,
         cfg.supplement_focus,
-    ))?;
-    let fields = numbered_fields(&answer);
-    let mut seen = HashSet::new();
-    // A bare list of numbers is the same answer without its label.
-    let chosen = fields.get(&1).map(|f| f[0].as_str()).unwrap_or(&answer);
-    let picks: Vec<Item> = ids(chosen).into_iter()
-        .filter(|n| seen.insert(*n))
-        .filter_map(|n| ours.get(n.checked_sub(1)?).cloned())
-        .take(cfg.supplement_max * 2)
-        .collect();
-    (!picks.is_empty()).then_some(picks)
+    ), |answer| {
+        let fields = numbered_fields(answer);
+        let mut seen = HashSet::new();
+        // A bare list of numbers is the same answer without its label.
+        let chosen = fields.get(&1).map(|f| f[0].as_str()).unwrap_or(answer);
+        let picks: Vec<Item> = ids(chosen).into_iter()
+            .filter(|n| seen.insert(*n))
+            .filter_map(|n| ours.get(n.checked_sub(1)?).cloned())
+            .take(cfg.supplement_max * 2)
+            .collect();
+        (!picks.is_empty()).then_some(picks)
+    })
 }
 
 /// How a heading and summary are written, whichever model writes them.
@@ -1219,15 +1233,20 @@ pub struct Built {
     pub audit: Value,
 }
 
-fn recent_reports(date: &str) -> String {
+/// The files of the last days, as written.
+fn recent_files(date: &str) -> String {
     let Ok(today) = date.parse::<jiff::civil::Date>() else { return String::new() };
     (1..=RECENT_DAYS)
         .filter_map(|d| today.checked_sub(jiff::Span::new().days(d)).ok())
         .filter_map(|d| std::fs::read_to_string(guide_path(&d.to_string())).ok())
-        .flat_map(|t| t.lines().filter(|l| !l.trim().is_empty()).map(str::to_string).collect::<Vec<_>>())
-        .map(|l| crate::render::markdown_visible_text(&l))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Did one of `files` print this link? Their headings are Chinese and a feed's
+/// titles often English, so the model picked the same article two days running.
+fn printed(files: &str, url: &str) -> bool {
+    files.contains(&format!("]({url})"))
 }
 
 pub fn build(cfg: &GuideConfig, date: &str, ours: &[Item], ask: &Ask) -> Built {
@@ -1237,7 +1256,12 @@ pub fn build(cfg: &GuideConfig, date: &str, ours: &[Item], ask: &Ask) -> Built {
         None
     });
     let topics: Vec<String> = episode.as_ref().map(|e| e.topics.clone()).unwrap_or_default();
-    let recent = recent_reports(date);
+    let files = recent_files(date);
+    let recent: Vec<String> = files.lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(crate::render::markdown_visible_text)
+        .collect();
+    let recent = recent.join("\n");
 
     let plan = if topics.is_empty() {
         Plan { queries: Vec::new(), stars: Vec::new() }
@@ -1251,7 +1275,10 @@ pub fn build(cfg: &GuideConfig, date: &str, ours: &[Item], ask: &Ask) -> Built {
         .map(|(t, q)| key_terms(&format!("{t} {q}")))
         .collect();
     let taken: HashSet<&str> = picks.iter().flatten().map(|p| p.link.as_str()).collect();
-    let rest: Vec<Item> = ours.iter().filter(|it| !taken.contains(it.link.as_str())).cloned().collect();
+    let rest: Vec<Item> = ours.iter()
+        .filter(|it| !taken.contains(it.link.as_str()) && !printed(&files, &it.link))
+        .cloned()
+        .collect();
 
     let (mut main, extra) = std::thread::scope(|s| {
         let main = s.spawn(|| {
@@ -1300,7 +1327,7 @@ pub fn build(cfg: &GuideConfig, date: &str, ours: &[Item], ask: &Ask) -> Built {
             let opened = parallel(picks.len(), |i| open(&picks[i]));
             let (names, pages): (Vec<String>, Vec<Option<Page>>) = picks.iter()
                 .zip(opened)
-                .filter_map(|(p, page)| Some((p.title.clone(), Some(page.filter(|p| !retells(p, &terms))?))))
+                .filter_map(|(p, page)| Some((p.title.clone(), Some(page.filter(|p| !retells(p, &terms) && !printed(&files, &p.url))?))))
                 .take(cfg.supplement_max)
                 .unzip();
             Some(stories(date, &names, pages, &[], ask))
