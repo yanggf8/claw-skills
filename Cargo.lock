@@ -1242,6 +1242,7 @@ dependencies = [
  "claw-core",
  "jiff",
  "libc",
+ "news",
  "pulldown-cmark",
  "serde_json",
 ]

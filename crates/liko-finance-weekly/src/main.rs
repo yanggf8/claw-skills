@@ -8,8 +8,9 @@
 //!
 //! ```text
 //! doctor → prepare issue → already published? stop
+//!        → fetch this week's headlines (headlines.rs)
 //!        → load context → vetoed by an earlier review? report failed, stop
-//!        → draft
+//!        → draft → no headlines and "no signal"? mark skipped, report failed
 //!        → reviewer configured? review (see review.rs)
 //!             unfixable → mark skipped with the veto marker, report failed
 //!             call failed / reply unusable → go on with the draft, warn
@@ -36,6 +37,7 @@ use std::time::Duration;
 use claw_core::marker::SkillStatus;
 use claw_core::outcome::{finish, Finish};
 use liko_finance_weekly::config::{load_models, ModelChoice};
+use liko_finance_weekly::headlines;
 use liko_finance_weekly::issues::{already_done, issue_url, status_of};
 use liko_finance_weekly::pipeline::{prepare, Prepared, Steps};
 use liko_finance_weekly::proc::{agent, log, reviewer_agent, run, run_ok, writer_agent};
@@ -96,7 +98,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
-fn load_context(issue_id: &str, target_date: &str) -> Result<String, String> {
+fn load_context(issue_id: &str, target_date: &str, headlines: &str) -> Result<String, String> {
     let persona = run_ok(&["persona-core", "personas", "get", PERSONA])?;
     let stream = run_ok(&["persona-core", "streams", "get", STREAM])?;
 
@@ -119,6 +121,7 @@ fn load_context(issue_id: &str, target_date: &str) -> Result<String, String> {
         format!("PERSONA:\n{persona}"),
         format!("STREAM:\n{stream}"),
         format!("RECENT_HISTORY:\n{history}"),
+        format!("THIS_WEEK_HEADLINES:\n{headlines}"),
         format!("WRITING_STYLE:\n{style}"),
         format!("SOURCE_POLICY_DOC:\n{source_policy}"),
     ]
@@ -244,7 +247,16 @@ fn run_skill(args: &Args) -> Result<(), String> {
     }
 
     log("stage: load_context start");
-    let context = load_context(&issue_id, &target_date)?;
+    let headlines = headlines::block(&headlines::fetch());
+    log(&match &headlines {
+        Some(b) => format!("headlines: {}", b.lines().filter(|l| l.starts_with("- ")).count()),
+        None => "headlines: none could be fetched".into(),
+    });
+    let context = load_context(
+        &issue_id,
+        &target_date,
+        headlines.as_deref().unwrap_or(headlines::UNAVAILABLE),
+    )?;
 
     let mut steps = LiveSteps {
         issue_id: issue_id.clone(),
@@ -260,6 +272,7 @@ fn run_skill(args: &Args) -> Result<(), String> {
         &mut steps,
         &context,
         status.as_deref(),
+        headlines.is_some(),
         reviewer.as_ref(),
         &mut out,
         &mut err,
@@ -305,6 +318,15 @@ fn run_skill(args: &Args) -> Result<(), String> {
                 mark_skipped(&issue_id, &veto_summary(&problems))?;
             }
             return Err("reviewer verdict unfixable; issue not published".into());
+        }
+        Prepared::NoNews => {
+            if !args.dry_run {
+                mark_skipped(
+                    &issue_id,
+                    "no headlines could be fetched and the draft found no news; issue skipped",
+                )?;
+            }
+            return Err("抓不到本週新聞（標題清單與搜尋都沒有結果），本期未發布".into());
         }
         Prepared::Vetoed { summary } => {
             let reason = format!(

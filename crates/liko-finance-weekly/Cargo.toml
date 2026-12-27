@@ -16,6 +16,8 @@ claw-core = { path = "../../../../b/gwebcdb/crates/claw-core" }
 jiff = { version = "0.1", features = ["tzdb-bundle-always"] }
 # Kill the reviewer's whole process group on a timeout (proc::run_bounded).
 libc = "0.2"
+# The Google News RSS fetch and parse (headlines.rs).
+news = { path = "../news" }
 serde_json = "1"
 
 [dev-dependencies]

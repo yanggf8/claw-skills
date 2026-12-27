@@ -42,6 +42,11 @@ Live weekly run (`--site-url` is required; the issue is read at
    step 3 already printed — level_1 / level_2 / level_3 with what each may be
    used for. There is no separate file; an earlier version of this line pointed
    at one that never existed.
+   The run also fetches this week's headlines itself (Google News RSS, no key;
+   the searches are `headlines::SEARCHES`) and adds them to the context as
+   `THIS_WEEK_HEADLINES`. If none could be fetched and the draft or the reviewed
+   body says 「無顯著訊號」, the news search failed: the issue is marked
+   `skipped`, nothing is published, and the run reports failed.
 5. Ask the nullclaw agent to draft exactly one issue body in liko's voice,
    plus a one-line headline for the issue (between `BEGIN_ISSUE_TITLE` /
    `END_ISSUE_TITLE`). When `skills.liko_finance_weekly.writer_provider` and
@@ -96,7 +101,7 @@ Live weekly run (`--site-url` is required; the issue is read at
      read); an issue that is `skipped`
      with a `[reviewer-veto]` summary is not redrafted, reviewed or
      published, and the run reports `[skill-status:failed]` naming the veto.
-     Without this, nullclaw's `retry_once` would redraft the same issue and,
+     Without this, running the job again would redraft the same issue and,
      if that review failed, publish it unreviewed. An issue skipped for
      failing validation carries no marker and is retried as before. The
      veto lives in those two fields — `status=skipped` and the
@@ -143,5 +148,10 @@ Sunday 09:00 Asia/Taipei:
 
 ```bash
 nullclaw cron add-skill "0 9 * * 0" liko-finance-weekly \
-  --timeout 1800 --tz +08:00 --verify skill_contract --repair retry_once
+  --timeout 1800 --tz +08:00 --verify skill_contract --repair alert_only
 ```
+
+`skill_contract` is what makes a run that marks itself failed count as failed
+and alert the owner. `alert_only`, not `retry_once`: a publish step that failed
+half-way may already have sent the Telegram message, which cannot be unsent.
+To run a week again after an alert, start the job by hand.

@@ -11,6 +11,7 @@
 use std::io::Write;
 
 use crate::config::ModelChoice;
+use crate::headlines::says_no_signal;
 use crate::issues::{needs_veto_check, veto_of};
 use crate::proc::{body_between, issue_title, paragraphs, with_disclosure};
 use crate::prompts;
@@ -41,6 +42,9 @@ pub enum Prepared {
     Invalid { report: String, review: Review },
     /// The reviewer found a factual problem it could not fix.
     Rejected { problems: Vec<String> },
+    /// No headlines could be fetched and the issue says the week had no
+    /// signal: that is a failed news search, not a quiet week.
+    NoNews,
     /// An earlier run's reviewer vetoed this issue; nothing was drafted.
     Vetoed { summary: String },
 }
@@ -49,11 +53,13 @@ fn say(err: &mut impl Write, msg: &str) {
     let _ = writeln!(err, "[liko-finance-weekly] {msg}");
 }
 
-/// `status` is the issue's status in this run's `streams issues list`.
+/// `status` is the issue's status in this run's `streams issues list`;
+/// `have_headlines` is whether `context` carries this week's headlines.
 pub fn prepare(
     steps: &mut impl Steps,
     context: &str,
     status: Option<&str>,
+    have_headlines: bool,
     reviewer: Option<&ModelChoice>,
     out: &mut impl Write,
     err: &mut impl Write,
@@ -78,6 +84,10 @@ pub fn prepare(
         "END_ISSUE_BODY",
     )));
     say(err, &format!("stage: draft done ({} chars)", draft.len()));
+    let no_news = |body: &str| !have_headlines && says_no_signal(body);
+    if no_news(&draft) {
+        return Ok(Prepared::NoNews);
+    }
     let draft_title = match issue_title(&reply) {
         Ok(t) => {
             say(err, &format!("title: {t}"));
@@ -156,6 +166,11 @@ pub fn prepare(
         say(err, "stage: re-validate start");
         (passed, report) = steps.validate(&body)?;
         say(err, &format!("stage: re-validate done (passed={passed})"));
+    }
+
+    // Again on the final body: the review can delete the last signal.
+    if no_news(&body) {
+        return Ok(Prepared::NoNews);
     }
 
     Ok(if passed {

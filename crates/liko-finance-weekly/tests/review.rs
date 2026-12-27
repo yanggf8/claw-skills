@@ -133,13 +133,18 @@ struct Run {
     err: String,
 }
 
-fn run(mut fake: Fake, reviewer: Option<ModelChoice>) -> Run {
+fn run(fake: Fake, reviewer: Option<ModelChoice>) -> Run {
+    run_with(fake, true, reviewer)
+}
+
+fn run_with(mut fake: Fake, have_headlines: bool, reviewer: Option<ModelChoice>) -> Run {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let status = fake.status;
     let prepared = prepare(
         &mut fake,
         "CONTEXT",
         status,
+        have_headlines,
         reviewer.as_ref(),
         &mut out,
         &mut err,
@@ -504,6 +509,7 @@ fn an_issue_that_must_be_read_back_but_cannot_stops_the_run() {
             &mut fake,
             "CONTEXT",
             status,
+            true,
             None,
             &mut Vec::new(),
             &mut Vec::new(),
@@ -511,6 +517,46 @@ fn an_issue_that_must_be_read_back_but_cannot_stops_the_run() {
         assert!(r.unwrap_err().contains("exited 5"), "{status:?}");
         assert!(fake.write_prompts.is_empty(), "{status:?} was drafted");
     }
+}
+
+// ── no news to be had ────────────────────────────────────────────────────────
+
+const QUIET: &str = "本週訊號\n本週無顯著訊號。\n對應檢視面向\n傳承。\n本週檢視動作\n確認遺囑版本。";
+
+fn quiet_reply() -> String {
+    format!("BEGIN_ISSUE_BODY\n{QUIET}\nEND_ISSUE_BODY")
+}
+
+#[test]
+fn a_quiet_draft_without_headlines_stops_before_the_review() {
+    // 2026-12-27: the search was blocked and an empty issue went out.
+    let mut fake = Fake::new(Ok(review_reply("pass", "無", QUIET)));
+    fake.writes = vec![quiet_reply()];
+    let r = run_with(fake, false, Some(reviewer()));
+    assert_eq!(r.prepared, Prepared::NoNews);
+    assert!(r.fake.review_prompts.is_empty() && r.fake.validated.is_empty());
+}
+
+#[test]
+fn a_review_that_leaves_no_signal_without_headlines_stops_too() {
+    let fake = Fake::new(Ok(review_reply("revised", "刪除無出處的訊號", QUIET)));
+    let r = run_with(fake, false, Some(reviewer()));
+    assert_eq!(r.prepared, Prepared::NoNews);
+}
+
+#[test]
+fn a_quiet_draft_with_headlines_is_a_quiet_week() {
+    let mut fake = Fake::new(Ok(review_reply("pass", "無", QUIET)));
+    fake.writes = vec![quiet_reply()];
+    let r = run_with(fake, true, Some(reviewer()));
+    assert_eq!(valid_body(&r.prepared), shaped(QUIET));
+}
+
+#[test]
+fn news_the_writer_found_itself_goes_out_without_headlines() {
+    let fake = Fake::new(Ok(review_reply("pass", "無", &draft_body())));
+    let r = run_with(fake, false, Some(reviewer()));
+    assert_eq!(valid_body(&r.prepared), shaped(&draft_body()));
 }
 
 #[test]

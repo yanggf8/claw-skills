@@ -32,6 +32,11 @@ fn write_exe(path: &Path, script: &str) {
 /// One `--dry-run` of the real binary against fakes; returns
 /// (stdout, stderr, exit code, first spawned nullclaw argv as logged lines).
 fn run_pinned(config_section: &str) -> (String, String, i32, Vec<String>) {
+    run_writing(config_section, "第一行內文")
+}
+
+/// [`run_pinned`] with the draft's first line given.
+fn run_writing(config_section: &str, first_line: &str) -> (String, String, i32, Vec<String>) {
     let root = std::env::temp_dir().join(format!(
         "liko-binary-writer-{}-{}",
         std::process::id(),
@@ -53,7 +58,7 @@ fn run_pinned(config_section: &str) -> (String, String, i32, Vec<String>) {
              i=0\n\
              for a in \"$@\"; do printf 'arg%s=%s\\n' \"$i\" \"$a\" >> '{log}'; i=$((i + 1)); done\n\
              printf 'call-end\\n' >> '{log}'\n\
-             printf 'BEGIN_ISSUE_TITLE\\n本週跨境財富管理訊號觀察\\nEND_ISSUE_TITLE\\nBEGIN_ISSUE_BODY\\n第一行內文\\n第二行內文\\nEND_ISSUE_BODY\\n'\n",
+             printf 'BEGIN_ISSUE_TITLE\\n本週跨境財富管理訊號觀察\\nEND_ISSUE_TITLE\\nBEGIN_ISSUE_BODY\\n{first_line}\\n第二行內文\\nEND_ISSUE_BODY\\n'\n",
             log = argv_log.display()
         ),
     );
@@ -93,6 +98,8 @@ fn run_pinned(config_section: &str) -> (String, String, i32, Vec<String>) {
         .env("CLAW_ENV", "/dev/null")
         .env("PERSONA_CORE_REPO", &repo)
         .env("TMPDIR", root.join("tmp"))
+        // Not http: every headline search fails before any connection.
+        .env("LIKO_NEWS_BASE", "offline://test")
         .env("NULLCLAW_JOB_ID", "test-trace:1")
         .output()
         .expect("run liko-finance-weekly");
@@ -138,4 +145,15 @@ fn without_a_writer_the_spawned_argv_carries_no_provider_or_model() {
     assert!(!args.iter().any(|a| a == "--provider"), "argv: {args:?}");
     assert!(!args.iter().any(|a| a == "--model"), "argv: {args:?}");
     assert!(!args.iter().any(|a| a == "pin-provider"), "argv: {args:?}");
+}
+
+#[test]
+fn no_headlines_and_no_news_marks_the_run_failed_with_the_reason_last() {
+    let (stdout, stderr, code, call) = run_writing("{}", "本週無顯著訊號");
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(stdout.contains("[skill-status:failed]"), "stdout: {stdout}");
+    // The scheduler's alert quotes the last stderr line.
+    let last = stderr.lines().last().unwrap_or_default();
+    assert!(last.contains("抓不到本週新聞"), "last line: {last}");
+    assert!(call.iter().any(|l| l.contains("抓取失敗")), "argv: {call:?}");
 }
