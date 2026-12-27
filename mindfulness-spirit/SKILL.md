@@ -121,13 +121,15 @@ chose, and the installment stays `planned`.
    source text. A sentence skipped, ruled bad, quoted from nowhere, quoted from
    another report than the one it cites, or citing a source that does not exist
    is a problem.
-6. Any problem: rewrite once (`prompts/rewrite.md.tmpl`, writer's model) and
-   check again. Still a problem: **nothing is stored or published**, the
+6. Any problem: correct once (`prompts/rewrite.md.tmpl`, writer's model) and
+   check again. The model answers per flagged sentence, delete or replace, and
+   the program applies it, so text that passed is not rewritten. Still a problem: **nothing is stored or published**, the
    installment stays `planned`, the supervisor gets a Telegram message naming
    the sentences, and the run exits 1. An article without its own `# ` title,
    or with a link the writer typed, is a problem too. Every other failed run
    also sends a message.
-7. The program, not a model, appends the persona signature and the note that
+7. On a line that states a fact without a citation, the program adds the sources
+   the checker quoted. The program, not a model, also appends the persona signature and the note that
    the article was drafted by AI and published without a human reading it.
 8. `columns installments prepare`, `update-body` (restores `[來源 #N]` to
    publisher links), `publish` (delivery, failure dump/alert, history, plan
@@ -136,7 +138,7 @@ chose, and the installment stays `planned`.
 Every pass runs with `nullclaw agent --isolated --no-tools`. Prompts, replies,
 sources and problem lists stay in the per-run work directory
 (`mindfulness-spirit-*` under the temp dir): `sources/`, `draft.md`,
-`review-N.md`, `factcheck-N.txt`, `problems-N.txt`, `rewrite.md`, `body.md`.
+`review-N.md`, `factcheck-N.txt`, `problems-N.txt`, `rewrite.md`, `fixed.md`, `body.md`.
 On a timeout only the first 10,000 characters of a stream are kept. A failure
 ends stderr with one line short enough for the operator preview.
 

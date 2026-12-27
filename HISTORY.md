@@ -26,6 +26,9 @@ swapped speaker, a reversed finding, an invented scripture quote): eight of eigh
 and the unaltered text passed again.
 
 - Evidence was first looked up in the body text alone, so every correctly quoted headline failed.
+- The one correction was first a whole-article rewrite, which fixed old errors and added new ones
+  (3 of 8 drafts passed). Per-sentence corrections applied by the program: 5 of 5 on the same topics.
+- The checklist demanded a memorable sentence, which is what made the text read as machine-written.
 - nullclaw's default output cap cut the checker's reply; a cut reply is a failed check, not a pass.
 
 ## Finance alerts: fewer messages, tied to the written review (2026-12-24)

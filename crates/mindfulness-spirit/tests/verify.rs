@@ -8,7 +8,8 @@ use mindfulness_spirit::fulltext::{byline, clip_bytes, load, paragraphs, readabl
 use mindfulness_spirit::material::{parse_queries, parse_selection, Item};
 use mindfulness_spirit::pipeline::{sign, verified, MIN_BODY_CHARS};
 use mindfulness_spirit::prompt::splice;
-use mindfulness_spirit::verify::{problems, sentences, shape_problems, without_signature};
+use mindfulness_spirit::verify::{
+    add_citations, apply_fixes, problems, sentences, shape_problems, without_signature};
 use std::cell::RefCell;
 
 fn source(id: usize, title: &str, text: &str) -> Source {
@@ -209,7 +210,7 @@ fn a_rewrite_is_checked_again_and_its_text_is_what_goes_out() {
             ok("S1 | opinion\nS2 | bad | 錯".into()),
             ok("S1 | opinion\nS2 | opinion".into()),
         ],
-        ok(fixed.clone()),
+        ok("P1 | 改好了。".into()),
     );
     assert_eq!((r, n), (Ok(fixed), 1));
 }
@@ -217,7 +218,7 @@ fn a_rewrite_is_checked_again_and_its_text_is_what_goes_out() {
 #[test]
 fn a_second_failure_holds_the_article_and_names_the_sentence() {
     let bad = || ok("S1 | opinion\nS2 | bad | 人名錯誤".into());
-    let (r, n) = gate(&long("錯的。"), vec![bad(), bad()], ok(long("還是錯。")));
+    let (r, n) = gate(&long("錯的。"), vec![bad(), bad()], ok("P1 | 還是錯。".into()));
     let e = r.unwrap_err();
     assert!(e.contains("還是錯。") && e.contains("人名錯誤"), "{e}");
     assert_eq!(n, 1);
@@ -250,8 +251,29 @@ fn the_signature_and_the_ai_note_are_added_by_the_program() {
     assert!(signed.starts_with("談 Anthropic。\n\n---\n\n*—— Ping*\n\n*本文由 AI 起草"));
     assert!(signed.contains("是 Anthropic 開發的模型"));
     assert!(!sign("談茶。", "*—— Ping*", &c).contains("Anthropic"));
+    assert!(sign("甲。[來源 #1][來源 #2]", "*—— Ping*", &c).starts_with("甲。[來源 #1] [來源 #2]"));
     // Nobody reads it first, so it must not claim that anyone did.
     assert!(!signed.contains("審閱"));
+}
+
+#[test]
+fn a_correction_touches_the_named_sentences_and_nothing_else() {
+    let article = "# 題\n\n甲錯。乙對。\n\n丙錯。\n\n丁對。";
+    let sents = sentences(article);
+    let p = problems(&sents, &[], "S1 | opinion\nS2 | bad | x\nS3 | opinion\nS4 | bad | y\nS5 | opinion");
+    let reply = "好的：\nP1 | 甲改了。\nP2 | 刪除\nP9 | 亂寫\nP3 | 乙也想改。";
+    assert_eq!(apply_fixes(article, &p, reply), "# 題\n\n甲改了。乙對。\n\n丁對。");
+    assert_eq!(apply_fixes(article, &p, "全部改好了"), article);
+}
+
+#[test]
+fn a_line_with_facts_and_no_source_gets_the_ones_it_was_checked_against() {
+    let article = "# 題\n\n甲說。乙說。\n\n丙說。[來源 #1]\n\n你呢？";
+    let reply = "S1 | fact | #1: x\nS2 | fact | #2: x\nS3 | fact | #1: y || #2: z\nS4 | fact | #2: x\nS5 | opinion";
+    assert_eq!(
+        add_citations(article, reply),
+        "# 題\n\n甲說。乙說。[來源 #1][來源 #2]\n\n丙說。[來源 #1]\n\n你呢？"
+    );
 }
 
 // ── reading pages ────────────────────────────────────────────────────────────

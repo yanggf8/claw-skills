@@ -268,16 +268,16 @@ pub fn verified(
     record: &dyn Fn(&str, &str) -> Result<(), String>,
 ) -> Result<String, String> {
     let keep = |name: &str, text: &str| record(name, text).map_err(|e| format!("{name}: {e}"));
-    let check = |n: usize, text: &str| -> Result<Vec<Problem>, String> {
+    let check = |n: usize, text: &str| -> Result<(Vec<Problem>, String), String> {
         let (problems, reply) = factcheck(factcheck_template, text, sources, checker)?;
         keep(&format!("factcheck-{n}.txt"), &reply)?;
         keep(&format!("problems-{n}.txt"), &verify::list(&problems))?;
-        Ok(problems)
+        Ok((problems, reply))
     };
 
-    let problems = check(1, body)?;
+    let (problems, reply) = check(1, body)?;
     if problems.is_empty() {
-        return long_enough(body);
+        return long_enough(&verify::add_citations(body, &reply));
     }
     let prompt = crate::prompt::splice(
         rewrite_template,
@@ -293,10 +293,11 @@ pub fn verified(
     if reply.code != 0 {
         return Err(format!("rewrite failed: {}", reply.failure_reason()));
     }
-    let fixed = strip_agent_artifacts(&reply.stdout, false);
-    let left = check(2, &fixed)?;
+    let fixed = verify::apply_fixes(body, &problems, &reply.stdout);
+    keep("fixed.md", &fixed)?;
+    let (left, reply) = check(2, &fixed)?;
     if left.is_empty() {
-        return long_enough(&fixed);
+        return long_enough(&verify::add_citations(&fixed, &reply));
     }
     Err(format!(
         "重寫一次後還有 {} 句查核不過：\n{}",
@@ -322,7 +323,9 @@ pub fn sign(body: &str, signature: &str, checker: &ModelChoice) -> String {
     }
     format!(
         "{}\n\n---\n\n{}\n\n*{note}*\n",
-        verify::without_signature(body),
+        // Each mark becomes a link named after its outlet; two in a row would
+        // read as one name.
+        verify::without_signature(body).replace("][來源 #", "] [來源 #"),
         signature.trim()
     )
 }

@@ -254,11 +254,78 @@ pub fn shape_problems(article: &str) -> Vec<Problem> {
     out
 }
 
+/// Cite the checker's own evidence on every line that states a fact and names
+/// no source, so a reader can follow it. For a reply that left no problem.
+pub fn add_citations(article: &str, reply: &str) -> String {
+    let facts: BTreeMap<usize, Vec<(usize, String)>> = reply
+        .lines()
+        .filter_map(parse_line)
+        .filter_map(|(n, r)| match r {
+            Ruling::Fact(evidence) => Some((n, evidence)),
+            _ => None,
+        })
+        .collect();
+    let mut n = 0;
+    article
+        .split('\n')
+        .map(|line| {
+            let first = n + 1;
+            n += sentences(line).len();
+            if line.trim_start().starts_with('#') || !citations(line).is_empty() {
+                return line.to_string();
+            }
+            let used: BTreeSet<usize> = (first..=n)
+                .filter_map(|i| facts.get(&i))
+                .flatten()
+                .map(|(id, _)| *id)
+                .collect();
+            let marks: String = used.iter().map(|id| format!("[來源 #{id}]")).collect();
+            if marks.is_empty() {
+                return line.to_string();
+            }
+            format!("{}{marks}", line.trim_end())
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `P<n> | 刪除` or `P<n> | <new sentence>` applied to the article.
+///
+/// The program makes the replacements, so a correction cannot disturb text
+/// that has already passed. A problem the reply skips stays as it was, for the
+/// second check to refuse.
+pub fn apply_fixes(article: &str, problems: &[Problem], reply: &str) -> String {
+    static GAPS: OnceLock<Regex> = OnceLock::new();
+    let mut out = article.to_string();
+    for line in reply.lines() {
+        let Some((n, text)) = line.trim().split_once('|') else {
+            continue;
+        };
+        let Some(problem) = n
+            .trim()
+            .strip_prefix('P')
+            .and_then(|n| n.trim().parse::<usize>().ok())
+            .and_then(|n| problems.get(n.checked_sub(1)?))
+        else {
+            continue;
+        };
+        let text = text.trim();
+        if text.is_empty() || problem.sentence.is_empty() {
+            continue;
+        }
+        let new = if text == "刪除" { "" } else { text };
+        out = out.replacen(&problem.sentence, new, 1);
+    }
+    GAPS.get_or_init(|| Regex::new(r"\n[ \t]*\n(?:[ \t]*\n)+").expect("literal"))
+        .replace_all(&out, "\n\n")
+        .into_owned()
+}
+
 pub fn list(problems: &[Problem]) -> String {
     problems
         .iter()
         .enumerate()
-        .map(|(i, p)| format!("{}. 句子：{}\n   問題：{}", i + 1, p.sentence, p.why))
+        .map(|(i, p)| format!("P{}. 句子：{}\n   問題：{}", i + 1, p.sentence, p.why))
         .collect::<Vec<_>>()
         .join("\n")
 }
