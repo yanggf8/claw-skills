@@ -6,15 +6,31 @@
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
-    Write { dry_run: bool },
+    /// `draft_only` runs every pass and stops before anything is stored.
+    Write { dry_run: bool, draft_only: bool },
     FixSignature { devto_id: i64, dry_run: bool },
+    /// Fact-check a finished article against a saved source directory.
+    Check { article: String, sources: String },
 }
 
 pub const USAGE: &str = "\
-usage: mindfulness-spirit [write] [--dry-run]
-       mindfulness-spirit fix-signature <DEVTO_ID> [--dry-run]";
+usage: mindfulness-spirit [write] [--dry-run | --draft-only]
+       mindfulness-spirit fix-signature <DEVTO_ID> [--dry-run]
+       mindfulness-spirit check <ARTICLE.md> <SOURCES_DIR>";
 
 pub fn parse_args(argv: &[String]) -> Result<Command, String> {
+    if argv.first().map(String::as_str) == Some("check") {
+        return match &argv[1..] {
+            [article, sources] if !article.starts_with('-') && !sources.starts_with('-') => {
+                Ok(Command::Check {
+                    article: article.clone(),
+                    sources: sources.clone(),
+                })
+            }
+            _ => Err("check requires an article file and a sources directory".into()),
+        };
+    }
+
     let (rest, fixing) = match argv.first().map(String::as_str) {
         Some("fix-signature") => (&argv[1..], true),
         Some("write") => (&argv[1..], false),
@@ -22,10 +38,12 @@ pub fn parse_args(argv: &[String]) -> Result<Command, String> {
     };
 
     let mut dry_run = false;
+    let mut draft_only = false;
     let mut positional: Vec<&String> = Vec::new();
     for arg in rest {
         match arg.as_str() {
             "--dry-run" => dry_run = true,
+            "--draft-only" if !fixing => draft_only = true,
             other if other.starts_with('-') => {
                 return Err(format!("unknown argument: {other}"))
             }
@@ -37,7 +55,13 @@ pub fn parse_args(argv: &[String]) -> Result<Command, String> {
         if let Some(extra) = positional.first() {
             return Err(format!("unexpected argument: {extra}"));
         }
-        return Ok(Command::Write { dry_run });
+        if dry_run && draft_only {
+            return Err("--dry-run and --draft-only exclude each other".into());
+        }
+        return Ok(Command::Write {
+            dry_run,
+            draft_only,
+        });
     }
 
     let id = positional
@@ -64,7 +88,10 @@ mod tests {
     fn no_arguments_means_write() {
         assert_eq!(
             parse_args(&argv(&[])).unwrap(),
-            Command::Write { dry_run: false }
+            Command::Write {
+                dry_run: false,
+                draft_only: false
+            }
         );
     }
 
@@ -96,6 +123,32 @@ mod tests {
         // for a dry run.
         assert!(parse_args(&argv(&["--dryrun"])).is_err());
         assert!(parse_args(&argv(&["--deliver-to", "123"])).is_err());
+    }
+
+    #[test]
+    fn draft_only_belongs_to_write_alone() {
+        assert_eq!(
+            parse_args(&argv(&["--draft-only"])).unwrap(),
+            Command::Write {
+                dry_run: false,
+                draft_only: true
+            }
+        );
+        assert!(parse_args(&argv(&["--draft-only", "--dry-run"])).is_err());
+        assert!(parse_args(&argv(&["fix-signature", "1", "--draft-only"])).is_err());
+    }
+
+    #[test]
+    fn check_needs_exactly_an_article_and_a_directory() {
+        assert_eq!(
+            parse_args(&argv(&["check", "a.md", "d"])).unwrap(),
+            Command::Check {
+                article: "a.md".into(),
+                sources: "d".into()
+            }
+        );
+        assert!(parse_args(&argv(&["check", "a.md"])).is_err());
+        assert!(parse_args(&argv(&["check", "--bogus", "d"])).is_err());
     }
 
     #[test]

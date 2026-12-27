@@ -13,5 +13,7 @@ path = "src/lib.rs"
 
 [dependencies]
 claw-core = { path = "../../../../b/gwebcdb/crates/claw-core" }
+news = { path = "../news" }
+regex = "1.13.1"
 serde_json = "1"
 quick-xml = "0.36"

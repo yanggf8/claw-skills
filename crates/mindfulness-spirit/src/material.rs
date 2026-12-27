@@ -25,6 +25,7 @@ pub const QUERIES: [&str; 8] = [
 ];
 
 pub const PER_QUERY: usize = 5;
+pub const MAX_TOPIC_QUERIES: usize = 4;
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 const USER_AGENT: &str = "Mozilla/5.0";
 
@@ -204,10 +205,12 @@ pub fn search(query: &str, base: Option<&str>, err: &mut impl Write) -> Vec<(Str
 /// The number is what the writer cites as `[來源 #N]` and what persona-core
 /// later restores into real links, so it has to be assigned once, here, and
 /// stay stable for the rest of the run.
-pub fn collect(base: Option<&str>, err: &mut impl Write) -> Vec<Item> {
+///
+/// `extra` are this week's own searches and come first.
+pub fn collect(extra: &[String], base: Option<&str>, err: &mut impl Write) -> Vec<Item> {
     let mut items: Vec<Item> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for query in QUERIES {
+    for query in extra.iter().map(String::as_str).chain(QUERIES) {
         for (title, url, source) in search(query, base, err) {
             if !seen.insert(url.clone()) {
                 continue;
@@ -223,7 +226,34 @@ pub fn collect(base: Option<&str>, err: &mut impl Write) -> Vec<Item> {
     items
 }
 
-/// The numbered list the writer sees in its prompt.
+/// The `Q: …` lines of the model's answer.
+pub fn parse_queries(reply: &str) -> Vec<String> {
+    reply
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("Q:"))
+        .map(|q| q.trim().trim_matches('"').to_string())
+        .filter(|q| !q.is_empty())
+        .take(MAX_TOPIC_QUERIES)
+        .collect()
+}
+
+/// The items the model picked, in its order. Numbers it made up are ignored.
+pub fn parse_selection(reply: &str, items: &[Item]) -> Vec<Item> {
+    let mut out: Vec<Item> = Vec::new();
+    for n in reply
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|s| s.parse::<usize>().ok())
+    {
+        if let Some(item) = items.iter().find(|i| i.id == n) {
+            if !out.contains(item) {
+                out.push(item.clone());
+            }
+        }
+    }
+    out
+}
+
+/// The numbered list the model picks in its prompt.
 pub fn prompt_items(items: &[Item]) -> String {
     items
         .iter()

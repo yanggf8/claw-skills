@@ -8,3 +8,5 @@ pub mod material;
 pub mod personacore;
 pub mod pipeline;
 pub mod prompt;
+pub mod fulltext;
+pub mod verify;

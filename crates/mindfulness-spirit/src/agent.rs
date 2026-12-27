@@ -39,7 +39,7 @@ impl Output {
     /// that a byte cut would split one.
     pub fn failure_reason(&self) -> String {
         if self.timed_out() {
-            return format!("timed out after {}s", TIMEOUT.as_secs());
+            return "timed out".to_string();
         }
         let kept: Vec<&str> = self
             .stderr
@@ -87,8 +87,12 @@ pub fn args(prompt: &str, choice: Option<&ModelChoice>) -> Vec<String> {
 }
 
 pub fn run(prompt: &str, timeout: Duration, choice: Option<&ModelChoice>) -> Output {
+    run_args(&args(prompt, choice), timeout)
+}
+
+pub fn run_args(args: &[String], timeout: Duration) -> Output {
     let spawned = Command::new(binary())
-        .args(args(prompt, choice))
+        .args(args)
         .env("NULLCLAW_AGENT_TIMING_TRACE", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -109,8 +113,8 @@ pub fn run(prompt: &str, timeout: Duration, choice: Option<&ModelChoice>) -> Out
     // fills and blocks the child; and reading by joining after a kill gives
     // the timeout no force at all when the child left a grandchild holding
     // the write end — which is exactly the stalled case it exists for.
-    let out_buf = Arc::new(Mutex::new(String::new()));
-    let err_buf = Arc::new(Mutex::new(String::new()));
+    let out_buf = Arc::new(Mutex::new(Vec::new()));
+    let err_buf = Arc::new(Mutex::new(Vec::new()));
     let mut op = child.stdout.take();
     let mut ep = child.stderr.take();
     let oh = {
@@ -147,7 +151,11 @@ pub fn run(prompt: &str, timeout: Duration, choice: Option<&ModelChoice>) -> Out
         }
     }
 
-    let snapshot = |b: &Arc<Mutex<String>>| b.lock().map(|g| g.clone()).unwrap_or_default();
+    let snapshot = |b: &Arc<Mutex<Vec<u8>>>| {
+        b.lock()
+            .map(|g| String::from_utf8_lossy(&g).into_owned())
+            .unwrap_or_default()
+    };
     if timed_out {
         return Output {
             code: TIMEOUT_RC,
@@ -168,16 +176,17 @@ fn clip(s: &str) -> String {
     s.chars().take(CLIP).collect()
 }
 
-fn drain(pipe: &mut Option<impl Read>, out: &Arc<Mutex<String>>) {
+fn drain(pipe: &mut Option<impl Read>, out: &Arc<Mutex<Vec<u8>>>) {
     let Some(p) = pipe.as_mut() else { return };
     let mut chunk = [0u8; 8192];
     loop {
         match p.read(&mut chunk) {
             Ok(0) | Err(_) => return,
             Ok(n) => {
-                let text = String::from_utf8_lossy(&chunk[..n]).into_owned();
+                // Bytes, decoded once at the end: a read can stop inside a
+                // CJK character.
                 if let Ok(mut g) = out.lock() {
-                    g.push_str(&text);
+                    g.extend_from_slice(&chunk[..n]);
                 }
             }
         }
