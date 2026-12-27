@@ -77,7 +77,11 @@ Live weekly run (`--site-url` is required; the issue is read at
    headline no stronger than the body, liko's own voice). The reply is
    `BEGIN_REVIEW_VERDICT` (`pass` / `revised` / `unfixable`),
    `BEGIN_REVIEW_PROBLEMS`, `BEGIN_ISSUE_TITLE`, `BEGIN_ISSUE_BODY` blocks; the
-   reviewer may only delete, soften or correct. The program re-attaches the
+   reviewer may only delete, soften or correct. Writer and reviewer share two
+   rules: every signal carries its event date, one more than seven days before
+   the target date is marked as not this week's news, and ordinary wording is
+   Chinese, not English. For the first the reviewer may add a date found in the
+   context. The program re-attaches the
    disclosure line and rejects a revision that adds any citation marker
    not in the draft. Markers are normalised before comparing: `[來源 #N]`
    also in `［ ］` / `【 】` brackets (`[來源政策]` is prose, not a marker), and

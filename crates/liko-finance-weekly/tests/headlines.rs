@@ -44,3 +44,15 @@ fn the_wording_the_prompts_ask_for_is_the_wording_recognised() {
     assert!(says_no_signal(UNAVAILABLE));
     assert!(!says_no_signal("本週訊號\n央行升息半碼。"));
 }
+
+/// The writer and the reviewer hold the issue to the same two rules, and both
+/// measure "this week" from the date the context carries.
+#[test]
+fn writer_and_reviewer_share_the_date_and_plain_chinese_rules() {
+    use liko_finance_weekly::prompts::{DRAFT, REVIEW};
+    for (name, prompt) in [("DRAFT", DRAFT), ("REVIEW", REVIEW)] {
+        for rule in ["比 TARGET_DATE 早超過七天", "不是本週新聞", "事件日期", "夾英文"] {
+            assert!(prompt.contains(rule), "{name} lacks {rule}");
+        }
+    }
+}

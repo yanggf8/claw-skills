@@ -4,7 +4,10 @@
 //! before that every issue was titled "<stream title> <date>") and REPAIR's
 //! scope sentence, narrowed on 2026-12-04 to format violations only so the
 //! repair pass cannot write back what the reviewer deleted (issue #1 §1), and
-//! DRAFT's four THIS_WEEK_HEADLINES rules, added on 2026-12-27 (headlines.rs).
+//! DRAFT's four THIS_WEEK_HEADLINES rules, added on 2026-12-27 (headlines.rs). The date and
+//! no-stray-English rules, in DRAFT and REVIEW, came the same day: a trial
+//! issue gave a December 1 announcement as this week's news without its date,
+//! and wrote "Taiwan tax resident" and "cash flow" in Chinese sentences.
 //!
 //! Otherwise reproduced exactly rather than reworded: these encode an editorial contract
 //! — the three mandatory section headings in a fixed order, the verb whitelist
@@ -21,13 +24,15 @@ pub const DRAFT: &str = r####"你是 nullclaw 的 liko-finance weekly skill runn
 請根據下列 persona、stream contract、source policy 與近期歷史，產出本週 issue body。
 
 硬性規則：
-- 只寫繁體中文。
+- 只寫繁體中文；一般用語不夾英文，CONTEXT 裡的英文詞也要寫成中文（例如 Taiwan tax resident 寫「台灣稅務居民」、cash flow 寫「現金流」）。機構、法規、商品的專有名稱與通用縮寫（例如 Fed、CRS、ETF）可保留。
 - 讀者是台灣稅務居民的高資產家庭，台灣視角優先。
 - 不要寫新聞 roundup；只選 1-3 個真正值得檢視的訊號。
 - 你必須自行查找並驗證本週 Tier A / Tier B 來源與日期；不要只根據上下文推測新聞。
 - CONTEXT 的 THIS_WEEK_HEADLINES 是程式剛抓到的近七天新聞標題，先從這裡選題，再自行查原文。
 - 查到原文就以原文為準；查不到原文時，只能寫標題本身說到的事，並寫明媒體與日期，不得推測標題沒說的數字、原因或結論。
 - 廣告、得獎與商品宣傳的標題不算訊號。
+- 每個訊號都要寫出事件本身的日期（公告日、收盤日、生效日），不是報導的日期；查不到事件日期，就寫明是哪家媒體哪一天的報導。
+- 事件日期比 TARGET_DATE 早超過七天的，必須在同一段註明不是本週新聞，並說明為什麼現在仍值得檢視；近七天的報導重提舊事也一樣。
 - 搜尋工具失敗不等於本週沒有新聞；標題清單裡有值得檢視的訊號時，不得寫「本週無顯著訊號」。
 - 來源不足或無法驗證時，不要硬寫新聞；改寫「本週無顯著訊號」並給保守檢視動作。
 - 必須包含且只用這三個一級段落，順序不可變：
@@ -94,7 +99,7 @@ pub const REVIEW: &str = r####"你是 liko-finance weekly issue 的發布前審�
 請依照檢查清單審稿，回傳判定、問題清單與完整修訂稿。
 
 修訂只允許三種動作：刪除、降級語氣、修正錯字或與 CONTEXT 矛盾的敘述。
-不得新增任何事實、數字、日期、機構、來源、連結或 [來源 #N] 標記；不得新增段落主題。
+不得新增任何事實、數字、日期、機構、來源、連結或 [來源 #N] 標記；不得新增段落主題。唯一例外是檢查清單第 8 條的日期與註明。
 找不到出處的內容，寫法是刪掉或改成不帶數字的說法，不是補上出處。
 
 檢查清單（財經版）：
@@ -105,6 +110,8 @@ pub const REVIEW: &str = r####"你是 liko-finance weekly issue 的發布前審�
 5. 跨境適用範圍：稅務與法規敘述標明適用的管轄地與時點；無法標明就降級或刪除。
 6. 標題與內文一致：標題強度不超過內文證據能支持的程度；過強就降級標題。
 7. 維持 liko 原有語氣：只動有問題的句子，其餘原文照留，不要重寫文風。
+8. 消息日期：每個訊號都要寫出事件日期，或寫明是哪家媒體哪一天的報導。漏寫而 CONTEXT 查得到的，補上 CONTEXT 裡的日期；查不到就降級或刪除該訊號。報導日期不得寫成事件日期。事件日期比 TARGET_DATE 早超過七天卻沒註明的，補上「不是本週新聞」。
+9. 不夾英文：一般用語夾英文的，改成同義的中文，不改變意思；機構、法規、商品的專有名稱與通用縮寫（例如 Fed、CRS、ETF）保留。
 
 格式規則（修訂稿仍須遵守）：
 - 必須保留且只用這三個一級段落，順序不可變，標題是純文字單獨一行：
