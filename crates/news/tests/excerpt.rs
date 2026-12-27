@@ -56,6 +56,12 @@ fn body_below_the_word_floor_is_never_usable() {
 }
 
 #[test]
+fn an_article_with_a_chart_placeholder_is_not_a_challenge_page() {
+    let text = format!("{} Enable JavaScript to see an interactive visualization.", real_body().repeat(3));
+    assert!(usable_excerpt(meta_title(), &body(&text)).is_some());
+}
+
+#[test]
 fn challenge_page_is_never_usable_even_past_the_word_floor() {
     let cf = "Just a moment... Enable JavaScript and cookies to continue. Please stand by, \
               while we are checking your browser before accessing the site. Please wait \

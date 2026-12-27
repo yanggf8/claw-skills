@@ -673,8 +673,19 @@ pub fn usable_excerpt(title: &str, article: &Article) -> Option<String> {
     Some(text[..cut].to_string())
 }
 
+/// An interstitial is a few sentences; the ones measured on 2026-12-27 strip
+/// to under 100 characters.
+const CHALLENGE_MAX_CHARS: usize = 1000;
+
 /// Is this stripped text a bot interstitial rather than an article?
+///
+/// Only a short text can be one: on 2026-12-27 a full report was thrown away
+/// for the "Enable JavaScript to see an interactive visualization" standing in
+/// for its chart.
 pub(crate) fn is_challenge(text: &str) -> bool {
+    if text.chars().count() > CHALLENGE_MAX_CHARS {
+        return false;
+    }
     let lower = text.to_lowercase();
     CHALLENGE_MARKERS.iter().any(|m| lower.contains(m))
 }
