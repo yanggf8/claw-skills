@@ -6,7 +6,7 @@ use mindfulness_spirit::agent::Output;
 use mindfulness_spirit::config::ModelChoice;
 use mindfulness_spirit::fulltext::{byline, clip_bytes, load, paragraphs, readable, save, Source};
 use mindfulness_spirit::material::{parse_queries, parse_selection, Item};
-use mindfulness_spirit::pipeline::{sign, verified, MAX_REWRITES, MIN_BODY_CHARS};
+use mindfulness_spirit::pipeline::{sign, verified, MIN_BODY_CHARS};
 use mindfulness_spirit::prompt::splice;
 use mindfulness_spirit::verify::{
     add_citations, apply_fixes, problems, sentences, shape_problems, without_signature};
@@ -94,7 +94,8 @@ fn a_short_chinese_clause_is_evidence_and_a_bare_phrase_is_not() {
         problems(&sentences("他談操練。[來源 #1]"), &zh, &format!("S1 | fact | #1: {q}")).len()
     };
     assert_eq!(left("我們可以操練溫柔與節制"), 0);
-    assert_eq!(left("溫柔與節制"), 1);
+    assert_eq!(left("可以操練溫柔與節"), 0);
+    assert_eq!(left("可以操練溫柔與"), 1);
     assert_eq!(left("我們應該操練溫柔與節制"), 1);
 }
 
@@ -171,7 +172,7 @@ fn only_a_closing_italic_block_is_left_out_of_the_check() {
     assert_eq!(without_signature(hidden), hidden);
 }
 
-// ── check, correct once, check again ─────────────────────────────────────────
+// ── check, correct, check again ─────────────────────────────────────────
 
 fn ok(stdout: String) -> Output {
     Output {
@@ -226,32 +227,62 @@ fn a_rewrite_is_checked_again_and_its_text_is_what_goes_out() {
     assert_eq!((r, n), (Ok(fixed), 1));
 }
 
-#[test]
-fn an_article_still_wrong_after_every_rewrite_is_held_and_names_the_sentence() {
-    let bad = || ok("S1 | opinion\nS2 | bad | 人名錯誤".into());
-    let (r, n) = gate(&long("錯的。"), vec![bad(), bad(), bad()], ok("P1 | 還是錯。".into()));
-    let e = r.unwrap_err();
-    assert!(e.contains("還是錯。") && e.contains("人名錯誤"), "{e}");
-    assert_eq!(n, MAX_REWRITES);
+/// As `gate`, with one reply per rewrite.
+fn gate_with(checks: Vec<Output>, rewrites: &[&str]) -> (Result<String, String>, usize) {
+    let checks = RefCell::new(checks);
+    let n = RefCell::new(0);
+    let r = verified(
+        &long("錯的。"),
+        &sources(),
+        "{{SOURCES}}{{ARTICLE}}",
+        "{{PROBLEMS}}{{SOURCES}}{{ARTICLE}}",
+        &|_| checks.borrow_mut().remove(0),
+        &|_| {
+            *n.borrow_mut() += 1;
+            ok(rewrites[*n.borrow() - 1].into())
+        },
+        &|_, _| Ok(()),
+    );
+    let n = *n.borrow();
+    (r, n)
+}
+
+fn bad() -> Output {
+    ok("S1 | opinion\nS2 | bad | 人名錯誤".into())
 }
 
 #[test]
-fn a_second_rewrite_may_settle_what_the_first_did_not() {
-    let bad = || ok("S1 | opinion\nS2 | bad | 人名錯誤".into());
-    let (r, n) = gate(
-        &long("錯的。"),
-        vec![bad(), bad(), ok("S1 | opinion".into())],
-        ok("P1 | 刪除".into()),
+fn an_article_still_wrong_after_two_corrections_is_held_and_names_the_sentence() {
+    let title = || ok("S1 | bad | 標題沒有依據\nS2 | opinion".into());
+    let (r, n) = gate_with(
+        vec![title(), title(), title()],
+        &["P1 | # 還是錯。", "P1 | # 又錯。"],
     );
-    // The sentence is gone after the first; the checker's stale second ruling
-    // names nothing, so that pass is already clean.
+    let e = r.unwrap_err();
+    assert!(e.contains("又錯。") && e.contains("標題沒有依據"), "{e}");
+    assert_eq!(n, 2);
+}
+
+/// 2026-12-28: the replacement for a bad sentence was itself a new claim.
+#[test]
+fn a_sentence_still_wrong_after_one_rewrite_is_deleted_and_the_rest_checked_again() {
+    let clean = ok("S1 | opinion".into());
+    let (r, n) = gate_with(vec![bad(), bad(), clean], &["P1 | 還是錯。"]);
     assert_eq!((r, n), (Ok(long("")), 1));
-    let (r, n) = gate(
-        &long("錯的。"),
-        vec![bad(), bad(), ok("S1 | opinion\nS2 | opinion".into())],
-        ok("P1 | 改好了。".into()),
+    let (r, _) = gate_with(
+        vec![bad(), bad(), ok("S1 | bad | 少了前一句就不對".into())],
+        &["P1 | 還是錯。"],
     );
-    assert_eq!((r, n), (Ok(long("改好了。")), 2));
+    assert!(r.unwrap_err().contains("少了前一句"));
+}
+
+/// Otherwise the same words would go before the checker until it said yes.
+#[test]
+fn a_rewrite_that_changes_nothing_gets_no_second_opinion() {
+    let clean = ok("S1 | opinion\nS2 | opinion".into());
+    let (r, n) = gate_with(vec![bad(), clean], &["全部改好了"]);
+    assert!(r.unwrap_err().contains("人名錯誤"));
+    assert_eq!(n, 1);
 }
 
 #[test]

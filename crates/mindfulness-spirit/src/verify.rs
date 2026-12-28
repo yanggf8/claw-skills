@@ -353,6 +353,14 @@ pub fn apply_fixes(article: &str, problems: &[Problem], reply: &str) -> String {
         .into_owned()
 }
 
+/// The article without the flagged sentences.
+pub fn delete(article: &str, problems: &[Problem]) -> String {
+    let all: String = (1..=problems.len())
+        .map(|n| format!("P{n} | 刪除\n"))
+        .collect();
+    apply_fixes(article, problems, &all)
+}
+
 pub fn list(problems: &[Problem]) -> String {
     problems
         .iter()

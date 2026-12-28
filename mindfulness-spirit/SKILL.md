@@ -130,13 +130,16 @@ chose, and the installment stays `planned`.
    is a problem.
 6. Any problem: correct, at most twice (`prompts/rewrite.md.tmpl`, writer's model) and
    check again. The model answers per flagged sentence, delete or replace, and
-   the program applies it, so text that passed is not rewritten. Still a problem: **nothing is stored or published**, the
+   the program applies it, so text that passed is not rewritten. The second time
+   the program deletes what is still wrong, headings excepted, instead of asking. A rewrite that
+   changes nothing ends the run. Still a problem: **nothing is stored or published**, the
    installment stays `planned`, the supervisor gets a Telegram message naming
    the sentences, and the run exits 1. An article without its own `# ` title,
    or with a link the writer typed, is a problem too. Every other failed run
    also sends a message.
 7. On a line that states a fact without a citation, the program adds the sources
-   the checker quoted; list steps resting on the same source as the line above
+   the checker quoted; list steps resting on the same source as the last
+   marked line before them
    stay unmarked. The program, not a model, also appends the persona signature and the note that
    the article was drafted by AI and published without a human reading it.
 8. `columns installments prepare`, `update-body` (restores `[來源 #N]` to

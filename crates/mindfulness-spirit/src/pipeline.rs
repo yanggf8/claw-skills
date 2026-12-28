@@ -255,7 +255,11 @@ const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(420);
 pub const MIN_BODY_CHARS: usize = 1200;
 
 /// How often a held article goes back for correction. Every version meets the
-/// same check in full, so another try lowers no bar.
+/// same check in full, and a version nobody changed is not checked again: that
+/// would only be asking the checker until it says yes.
+///
+/// The last correction deletes. A rewritten sentence can bring in a new claim,
+/// and by then there is no round left to correct that one.
 pub const MAX_REWRITES: usize = 2;
 
 /// Check, correct, check again.
@@ -288,6 +292,14 @@ pub fn verified(
                 verify::list(&problems)
             ));
         }
+        let last = n == MAX_REWRITES;
+        // A heading cannot go: without one the article has a hole or no title.
+        if last && problems.iter().all(|p| !p.sentence.starts_with('#')) {
+            text = verify::delete(&text, &problems);
+            keep(&format!("fixed-{n}.md"), &text)?;
+            n += 1;
+            continue;
+        }
         let prompt = crate::prompt::splice(
             rewrite_template,
             &[
@@ -302,8 +314,16 @@ pub fn verified(
         if reply.code != 0 {
             return Err(format!("rewrite failed: {}", reply.failure_reason()));
         }
-        text = verify::apply_fixes(&text, &problems, &reply.stdout);
-        keep(&format!("fixed-{n}.md"), &text)?;
+        let fixed = verify::apply_fixes(&text, &problems, &reply.stdout);
+        keep(&format!("fixed-{n}.md"), &fixed)?;
+        if fixed == text {
+            return Err(format!(
+                "重寫沒有改動，還有 {} 句查核不過：\n{}",
+                problems.len(),
+                verify::list(&problems)
+            ));
+        }
+        text = fixed;
         n += 1;
     }
 }
