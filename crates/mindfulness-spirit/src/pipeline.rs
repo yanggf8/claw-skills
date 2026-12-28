@@ -254,7 +254,15 @@ const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(420);
 /// article.
 pub const MIN_BODY_CHARS: usize = 1200;
 
-/// Check, correct once, check again.
+/// How often a held article goes back for correction. Every version meets the
+/// same check in full, and a version nobody changed is not checked again: that
+/// would only be asking the checker until it says yes.
+///
+/// The last correction deletes. A rewritten sentence can bring in a new claim,
+/// and by then there is no round left to correct that one.
+pub const MAX_REWRITES: usize = 2;
+
+/// Check, correct, check again.
 ///
 /// `Ok` is the text of the pass that came back clean. `Err` is the reason
 /// nothing may be published; there is no third outcome.
@@ -268,42 +276,63 @@ pub fn verified(
     record: &dyn Fn(&str, &str) -> Result<(), String>,
 ) -> Result<String, String> {
     let keep = |name: &str, text: &str| record(name, text).map_err(|e| format!("{name}: {e}"));
-    let check = |n: usize, text: &str| -> Result<(Vec<Problem>, String), String> {
-        let (problems, reply) = factcheck(factcheck_template, text, sources, checker)?;
+    let mut text = body.to_string();
+    let mut n = 1;
+    loop {
+        let (problems, reply) = factcheck(factcheck_template, &text, sources, checker)?;
         keep(&format!("factcheck-{n}.txt"), &reply)?;
         keep(&format!("problems-{n}.txt"), &verify::list(&problems))?;
-        Ok((problems, reply))
-    };
-
-    let (problems, reply) = check(1, body)?;
-    if problems.is_empty() {
-        return long_enough(&verify::add_citations(body, &reply));
+        if problems.is_empty() {
+            return long_enough(&verify::add_citations(&text, &reply));
+        }
+        if n > MAX_REWRITES {
+            return Err(format!(
+                "重寫 {MAX_REWRITES} 次後還有 {} 句查核不過：\n{}",
+                problems.len(),
+                verify::list(&problems)
+            ));
+        }
+        let mut problems = problems;
+        if n == MAX_REWRITES {
+            // A heading cannot go: without one the article has a hole or no
+            // title. Those are still rewritten.
+            let (headings, rest): (Vec<_>, Vec<_>) = problems
+                .into_iter()
+                .partition(|p| p.sentence.starts_with('#'));
+            text = verify::delete(&text, &rest);
+            if headings.is_empty() {
+                keep(&format!("fixed-{n}.md"), &text)?;
+                n += 1;
+                continue;
+            }
+            problems = headings;
+        }
+        let prompt = crate::prompt::splice(
+            rewrite_template,
+            &[
+                ("PROBLEMS", &verify::list(&problems)),
+                ("SOURCES", &fulltext::prompt_block(sources)),
+                ("ARTICLE", &text),
+            ],
+        )?;
+        let reply = rewrite(&prompt);
+        keep(&format!("rewrite-{n}.md"), &reply.stdout)?;
+        keep(&format!("rewrite-{n}.stderr"), &reply.stderr)?;
+        if reply.code != 0 {
+            return Err(format!("rewrite failed: {}", reply.failure_reason()));
+        }
+        let fixed = verify::apply_fixes(&text, &problems, &reply.stdout);
+        keep(&format!("fixed-{n}.md"), &fixed)?;
+        if fixed == verify::apply_fixes(&text, &[], "") {
+            return Err(format!(
+                "重寫沒有改動，還有 {} 句查核不過：\n{}",
+                problems.len(),
+                verify::list(&problems)
+            ));
+        }
+        text = fixed;
+        n += 1;
     }
-    let prompt = crate::prompt::splice(
-        rewrite_template,
-        &[
-            ("PROBLEMS", &verify::list(&problems)),
-            ("SOURCES", &fulltext::prompt_block(sources)),
-            ("ARTICLE", body),
-        ],
-    )?;
-    let reply = rewrite(&prompt);
-    keep("rewrite.md", &reply.stdout)?;
-    keep("rewrite.stderr", &reply.stderr)?;
-    if reply.code != 0 {
-        return Err(format!("rewrite failed: {}", reply.failure_reason()));
-    }
-    let fixed = verify::apply_fixes(body, &problems, &reply.stdout);
-    keep("fixed.md", &fixed)?;
-    let (left, reply) = check(2, &fixed)?;
-    if left.is_empty() {
-        return long_enough(&verify::add_citations(&fixed, &reply));
-    }
-    Err(format!(
-        "重寫一次後還有 {} 句查核不過：\n{}",
-        left.len(),
-        verify::list(&left)
-    ))
 }
 
 fn long_enough(body: &str) -> Result<String, String> {
@@ -409,8 +438,9 @@ pub fn run_agent(prompt: &str) -> Output {
     agent::run(prompt, agent::TIMEOUT, None)
 }
 
-/// The checking model: one ruling per sentence with quoted evidence is several
-/// times the length of the article, so nullclaw's default output cap cuts it.
+/// The editing pass and the fact check. Thinking counts against the output cap:
+/// one ruling per sentence is several times the length of the article, and a
+/// long draft is returned whole, so nullclaw's default cap cuts both off.
 pub fn run_checker_on(choice: ModelChoice) -> impl Fn(&str) -> Output {
     move |prompt| {
         let mut args = agent::args(prompt, Some(&choice));

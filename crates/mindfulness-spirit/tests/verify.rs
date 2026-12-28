@@ -9,7 +9,7 @@ use mindfulness_spirit::material::{parse_queries, parse_selection, Item};
 use mindfulness_spirit::pipeline::{sign, verified, MIN_BODY_CHARS};
 use mindfulness_spirit::prompt::splice;
 use mindfulness_spirit::verify::{
-    add_citations, apply_fixes, problems, sentences, shape_problems, without_signature};
+    add_citations, apply_fixes, delete, problems, sentences, shape_problems, without_signature};
 use std::cell::RefCell;
 
 fn source(id: usize, title: &str, text: &str) -> Source {
@@ -88,6 +88,18 @@ fn a_few_words_are_too_little_evidence() {
 }
 
 #[test]
+fn a_short_chinese_clause_is_evidence_and_a_bare_phrase_is_not() {
+    let zh = [source(1, "題", "靠著信仰的幫助，我們可以操練溫柔與節制，竭力活出教導。")];
+    let left = |q: &str| {
+        problems(&sentences("他談操練。[來源 #1]"), &zh, &format!("S1 | fact | #1: {q}")).len()
+    };
+    assert_eq!(left("我們可以操練溫柔與節制"), 0);
+    assert_eq!(left("可以操練溫柔與節"), 0);
+    assert_eq!(left("可以操練溫柔與"), 1);
+    assert_eq!(left("我們應該操練溫柔與節制"), 1);
+}
+
+#[test]
 fn a_report_title_counts_as_evidence() {
     assert!(why("〈A prize week〉。[來源 #2]", "S1 | fact | #2: Example A prize week").is_empty());
 }
@@ -160,7 +172,7 @@ fn only_a_closing_italic_block_is_left_out_of_the_check() {
     assert_eq!(without_signature(hidden), hidden);
 }
 
-// ── check, correct once, check again ─────────────────────────────────────────
+// ── check, correct, check again ─────────────────────────────────────────
 
 fn ok(stdout: String) -> Output {
     Output {
@@ -215,12 +227,105 @@ fn a_rewrite_is_checked_again_and_its_text_is_what_goes_out() {
     assert_eq!((r, n), (Ok(fixed), 1));
 }
 
+/// As `gate`, with one reply per rewrite.
+fn gate_with(checks: Vec<Output>, rewrites: &[&str]) -> (Result<String, String>, usize) {
+    let checks = RefCell::new(checks);
+    let n = RefCell::new(0);
+    let r = verified(
+        &long("錯的。"),
+        &sources(),
+        "{{SOURCES}}{{ARTICLE}}",
+        "{{PROBLEMS}}{{SOURCES}}{{ARTICLE}}",
+        &|_| checks.borrow_mut().remove(0),
+        &|_| {
+            *n.borrow_mut() += 1;
+            ok(rewrites[*n.borrow() - 1].into())
+        },
+        &|_, _| Ok(()),
+    );
+    let n = *n.borrow();
+    (r, n)
+}
+
+fn bad() -> Output {
+    ok("S1 | opinion\nS2 | bad | 人名錯誤".into())
+}
+
 #[test]
-fn a_second_failure_holds_the_article_and_names_the_sentence() {
-    let bad = || ok("S1 | opinion\nS2 | bad | 人名錯誤".into());
-    let (r, n) = gate(&long("錯的。"), vec![bad(), bad()], ok("P1 | 還是錯。".into()));
+fn an_article_still_wrong_after_two_corrections_is_held_and_names_the_sentence() {
+    let title = || ok("S1 | bad | 標題沒有依據\nS2 | opinion".into());
+    let (r, n) = gate_with(
+        vec![title(), title(), title()],
+        &["P1 | # 還是錯。", "P1 | # 又錯。"],
+    );
     let e = r.unwrap_err();
-    assert!(e.contains("還是錯。") && e.contains("人名錯誤"), "{e}");
+    assert!(e.contains("又錯。") && e.contains("標題沒有依據"), "{e}");
+    assert_eq!(n, 2);
+}
+
+/// 2026-12-28: the replacement for a bad sentence was itself a new claim.
+#[test]
+fn a_sentence_still_wrong_after_one_rewrite_is_deleted_and_the_rest_checked_again() {
+    let clean = ok("S1 | opinion".into());
+    let (r, n) = gate_with(vec![bad(), bad(), clean], &["P1 | 還是錯。"]);
+    assert_eq!((r, n), (Ok(long("")), 1));
+    let (r, _) = gate_with(
+        vec![bad(), bad(), ok("S1 | bad | 少了前一句就不對".into())],
+        &["P1 | 還是錯。"],
+    );
+    assert!(r.unwrap_err().contains("少了前一句"));
+}
+
+/// 「我們不該說：…！…」 minus its first half would be advice in our own voice.
+#[test]
+fn half_a_quotation_left_by_a_deletion_is_held() {
+    let quote = long("我們不該說：「它可以治病！靜坐就好。」");
+    let checks = RefCell::new(vec![
+        ok("S1 | opinion\nS2 | bad | 沒有依據\nS3 | opinion".into()),
+        ok("S1 | opinion\nS2 | bad | 沒有依據\nS3 | opinion".into()),
+        ok("S1 | opinion\nS2 | opinion".into()),
+    ]);
+    let r = verified(
+        &quote,
+        &sources(),
+        "{{SOURCES}}{{ARTICLE}}",
+        "{{PROBLEMS}}{{SOURCES}}{{ARTICLE}}",
+        &|_| checks.borrow_mut().remove(0),
+        &|_| ok("P1 | 我們不該這樣說：「它一定可以治病！".into()),
+        &|_, _| Ok(()),
+    );
+    assert!(r.unwrap_err().contains("引號不成對"));
+}
+
+#[test]
+fn a_flagged_heading_does_not_save_a_flagged_sentence_from_deletion() {
+    let both = || ok("S1 | bad | 標題錯\nS2 | bad | 人名錯誤".into());
+    let (r, n) = gate_with(
+        vec![both(), both(), ok("S1 | opinion".into())],
+        &["P1 | # 甲。\nP2 | 還是錯。", &format!("P1 | {}", long(""))],
+    );
+    assert_eq!((r, n), (Ok(long("")), 2));
+}
+
+#[test]
+fn deleting_from_a_list_keeps_the_step_and_leaves_no_bare_marker() {
+    let article = "# 題\n\n- 甲錯。乙對。\n- 丙錯。\n- 丁對。";
+    let p = problems(
+        &sentences(article),
+        &[],
+        "S1 | opinion\nS2 | bad | x\nS3 | opinion\nS4 | bad | y\nS5 | opinion",
+    );
+    let out = delete(article, &p);
+    assert!(out.starts_with("# 題\n\n- 乙對。\n"), "{out}");
+    assert!(out.ends_with("- 丁對。") && out.matches("- ").count() == 2, "{out}");
+}
+
+/// Otherwise the same words would go before the checker until it said yes.
+#[test]
+fn a_rewrite_that_changes_nothing_gets_no_second_opinion() {
+    let clean = ok("S1 | opinion\nS2 | opinion".into());
+    let (r, n) = gate_with(vec![bad(), clean], &["全部改好了"]);
+    assert!(r.unwrap_err().contains("人名錯誤"));
     assert_eq!(n, 1);
 }
 
@@ -274,6 +379,16 @@ fn a_line_with_facts_and_no_source_gets_the_ones_it_was_checked_against() {
         add_citations(article, reply),
         "# 題\n\n甲說。乙說。[來源 #1][來源 #2]\n\n丙說。[來源 #1]\n\n你呢？"
     );
+}
+
+#[test]
+fn list_steps_from_one_source_are_marked_once() {
+    let article = "# 題\n\n步驟如下：甲說。[來源 #1]\n\n- 一。\n- 二。\n- 三。\n\n1. 四。\n2. 五。\n\n丙說。";
+    let reply = "S1 | opinion\nS2 | fact | #1: x\nS3 | fact | #1: x\nS4 | fact | #1: x\nS5 | fact | #2: x\n\
+                 S6 | fact | #2: x\nS7 | fact | #2: x\nS8 | fact | #2: x";
+    let out = add_citations(article, reply);
+    assert!(out.contains("- 一。\n- 二。\n- 三。[來源 #2]\n"), "{out}");
+    assert!(out.ends_with("1. 四。\n2. 五。\n\n丙說。[來源 #2]"), "{out}");
 }
 
 // ── reading pages ────────────────────────────────────────────────────────────

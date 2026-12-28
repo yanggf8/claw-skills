@@ -446,7 +446,7 @@ fn compose(
     let mut reviewer_fns: Vec<Box<AgentFn>> = Vec::new();
     for choice in pipeline::reviewer_chain(settings.reviewer.as_ref(), settings.writer.as_ref()) {
         reviewer_fns.push(match choice {
-            Some(c) => Box::new(pipeline::run_agent_on(c.clone())),
+            Some(c) => Box::new(pipeline::run_checker_on(c.clone())),
             None => Box::new(pipeline::run_agent),
         });
     }

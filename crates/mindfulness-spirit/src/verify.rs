@@ -10,8 +10,10 @@ use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
-/// Shorter evidence would match almost any text by accident.
+/// Shorter evidence would match almost any text by accident. Twelve letters
+/// are two or three English words; eight Chinese characters are a clause.
 const MIN_EVIDENCE: usize = 12;
+const MIN_EVIDENCE_CHINESE: usize = 8;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Problem {
@@ -110,6 +112,12 @@ fn squash(s: &str) -> String {
         .collect()
 }
 
+fn long_enough(part: &str) -> bool {
+    let chinese = |c: &char| ('\u{4e00}'..='\u{9fff}').contains(c);
+    part.chars().count() >= MIN_EVIDENCE
+        || part.chars().filter(chinese).count() >= MIN_EVIDENCE_CHINESE
+}
+
 fn found(evidence: &str, text: &str) -> bool {
     let text = squash(text);
     let parts: Vec<String> = evidence
@@ -121,7 +129,7 @@ fn found(evidence: &str, text: &str) -> bool {
     !parts.is_empty()
         && parts
             .iter()
-            .all(|p| p.chars().count() >= MIN_EVIDENCE && text.contains(p.as_str()))
+            .all(|p| long_enough(p) && text.contains(p.as_str()))
 }
 
 /// One `S<n> | ruling | …` line.
@@ -214,7 +222,7 @@ pub fn problems(sentences: &[String], sources: &[Source], reply: &str) -> Vec<Pr
                     .iter()
                     .find(|(id, q)| !text_of.get(id).is_some_and(|t| found(q, t)))
                 {
-                    flag(format!("所附的依據不在來源 #{id} 的原文裡：{quote}"));
+                    flag(format!("所附的依據不在來源 #{id} 的原文裡，或太短：{quote}"));
                     continue;
                 }
                 let used: BTreeSet<usize> = evidence.iter().map(|(id, _)| *id).collect();
@@ -229,7 +237,7 @@ pub fn problems(sentences: &[String], sources: &[Source], reply: &str) -> Vec<Pr
 
 /// What the program can refuse without asking anyone: no title of its own
 /// (persona-core would publish the plan's working title instead, which nobody
-/// checked), and links or addresses the writer typed itself.
+/// checked), half a quotation, and links or addresses the writer typed itself.
 pub fn shape_problems(article: &str) -> Vec<Problem> {
     let mut out = Vec::new();
     let first = article.trim_start().lines().next().unwrap_or_default();
@@ -243,6 +251,15 @@ pub fn shape_problems(article: &str) -> Vec<Problem> {
         });
     }
     for line in article.lines() {
+        // Taking one sentence out of a quotation leaves the rest of it as the
+        // author's own words.
+        let count = |c: char| line.matches(c).count();
+        if count('「') != count('」') || count('『') != count('』') {
+            out.push(Problem {
+                sentence: line.trim().to_string(),
+                why: "引號不成對，可能只剩半段引言".into(),
+            });
+        }
         let lower = line.to_lowercase();
         if ["://", "](", "www."].iter().any(|m| lower.contains(m)) {
             out.push(Problem {
@@ -256,6 +273,8 @@ pub fn shape_problems(article: &str) -> Vec<Problem> {
 
 /// Cite the checker's own evidence on every line that states a fact and names
 /// no source, so a reader can follow it. For a reply that left no problem.
+/// The steps of a list repeat nothing: one that rests on the same sources as
+/// the line above it stays unmarked.
 pub fn add_citations(article: &str, reply: &str) -> String {
     let facts: BTreeMap<usize, Vec<(usize, String)>> = reply
         .lines()
@@ -266,12 +285,18 @@ pub fn add_citations(article: &str, reply: &str) -> String {
         })
         .collect();
     let mut n = 0;
+    let mut above: BTreeSet<usize> = BTreeSet::new();
     article
         .split('\n')
         .map(|line| {
             let first = n + 1;
             n += sentences(line).len();
-            if line.trim_start().starts_with('#') || !citations(line).is_empty() {
+            if line.trim().is_empty() {
+                return line.to_string();
+            }
+            let cited = citations(line);
+            if line.trim_start().starts_with('#') || !cited.is_empty() {
+                above = cited;
                 return line.to_string();
             }
             let used: BTreeSet<usize> = (first..=n)
@@ -279,14 +304,30 @@ pub fn add_citations(article: &str, reply: &str) -> String {
                 .flatten()
                 .map(|(id, _)| *id)
                 .collect();
-            let marks: String = used.iter().map(|id| format!("[來源 #{id}]")).collect();
-            if marks.is_empty() {
+            if used.is_empty() || (list_item(line) && used == above) {
+                // An uncited line between them ends the run, unless it is
+                // itself a step.
+                if !list_item(line) {
+                    above.clear();
+                }
                 return line.to_string();
             }
+            let marks: String = used.iter().map(|id| format!("[來源 #{id}]")).collect();
+            above = used;
             format!("{}{marks}", line.trim_end())
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn list_item(line: &str) -> bool {
+    let line = line.trim_start();
+    line.starts_with("- ")
+        || line.starts_with("* ")
+        || line
+            .trim_start_matches(|c: char| c.is_ascii_digit())
+            .strip_prefix(". ")
+            .is_some_and(|_| line.starts_with(|c: char| c.is_ascii_digit()))
 }
 
 /// `P<n> | 刪除` or `P<n> | <new sentence>` applied to the article.
@@ -296,6 +337,9 @@ pub fn add_citations(article: &str, reply: &str) -> String {
 /// second check to refuse.
 pub fn apply_fixes(article: &str, problems: &[Problem], reply: &str) -> String {
     static GAPS: OnceLock<Regex> = OnceLock::new();
+    static MARKER: OnceLock<Regex> = OnceLock::new();
+    static BARE: OnceLock<Regex> = OnceLock::new();
+    let marker = MARKER.get_or_init(|| Regex::new(r"^(?:[-*]|\d+\.) ").expect("literal"));
     let mut out = article.to_string();
     for line in reply.lines() {
         let Some((n, text)) = line.trim().split_once('|') else {
@@ -313,12 +357,28 @@ pub fn apply_fixes(article: &str, problems: &[Problem], reply: &str) -> String {
         if text.is_empty() || problem.sentence.is_empty() {
             continue;
         }
-        let new = if text == "刪除" { "" } else { text };
+        // What follows a deleted first sentence is still that list step.
+        let new = if text == "刪除" {
+            marker.find(&problem.sentence).map_or("", |m| m.as_str())
+        } else {
+            text
+        };
         out = out.replacen(&problem.sentence, new, 1);
     }
+    let out = BARE
+        .get_or_init(|| Regex::new(r"(?m)^[ \t]*(?:[-*]|\d+\.)[ \t]*$").expect("literal"))
+        .replace_all(&out, "");
     GAPS.get_or_init(|| Regex::new(r"\n[ \t]*\n(?:[ \t]*\n)+").expect("literal"))
         .replace_all(&out, "\n\n")
         .into_owned()
+}
+
+/// The article without the flagged sentences.
+pub fn delete(article: &str, problems: &[Problem]) -> String {
+    let all: String = (1..=problems.len())
+        .map(|n| format!("P{n} | 刪除\n"))
+        .collect();
+    apply_fixes(article, problems, &all)
 }
 
 pub fn list(problems: &[Problem]) -> String {
