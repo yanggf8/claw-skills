@@ -350,3 +350,19 @@ fn a_marker_inside_a_web_page_is_not_expanded() {
     );
     assert!(splice("{{C}}", &[]).is_err());
 }
+
+#[test]
+fn frontmatter_holds_the_title_once_and_tags_only_when_the_column_has_them() {
+    use mindfulness_spirit::pipeline::{column_tags, with_frontmatter};
+    let text = with_frontmatter("# 說\"謝謝\" [來源 #2]\u{2028}\n\n第一段。\n", Some("ai, ethics")).unwrap();
+    assert_eq!(
+        text,
+        "---\ntitle: \"說\\\"謝謝\\\"\"\npublished: true\ntags: ai, ethics\n---\n\n第一段。\n"
+    );
+    let text = with_frontmatter("# 題\n內文", None).unwrap();
+    assert_eq!(text, "---\ntitle: \"題\"\npublished: true\n---\n\n內文");
+    assert!(with_frontmatter("沒有標題", None).is_err());
+
+    assert_eq!(column_tags("id: 3\ntags: ai, ethics\ninstallments:\n"), Some("ai, ethics"));
+    assert_eq!(column_tags("id: 3\ninstallments:\ntags: x\n  title_hint: tags: y\n"), None);
+}

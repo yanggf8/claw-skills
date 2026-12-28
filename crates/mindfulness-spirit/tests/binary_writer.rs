@@ -167,6 +167,9 @@ fn run_with_publish(
              case \"$*\" in\n\
                *\"columns installments prepare\"*) printf '42\\n' ;;\n\
                *\"columns installments publish\"*) {publish} ;;\n\
+               *\"columns get\"*) printf 'slug: x\\ntags: ai, ethics\\ninstallments:\\n' ;;\n\
+               *\"columns installments update-body\"*) cat \"${{6#@}}\" >&2 ;;\n\
+               *\"columns installments update \"*) printf 'HINT-SET\\n' >&2 ;;\n\
                *) printf 'fake persona-core block\\n' ;;\n\
              esac\n\
              exit 0\n"
@@ -232,6 +235,22 @@ fn with_a_writer_configured_the_spawned_argv_carries_provider_and_model() {
     assert!(args.iter().any(|a| a == "pin-provider"), "argv: {args:?}");
     assert!(args.iter().any(|a| a == "--model"), "argv: {args:?}");
     assert!(args.iter().any(|a| a == "pin-model"), "argv: {args:?}");
+}
+
+#[test]
+fn the_stored_article_carries_its_title_and_the_column_tags_in_frontmatter() {
+    let (stdout, stderr, code, _) = run_pinned(BASE);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    let title = format!("{}。", "想".repeat(1300));
+    assert!(
+        stderr.contains(&format!(
+            "---\ntitle: \"{title}\"\npublished: true\ntags: ai, ethics\n---\n"
+        )),
+        "stderr: {stderr}"
+    );
+    assert!(!stderr.contains("\n# "), "stderr: {stderr}");
+    // The hint is the plan's topic: a retry after a failed publish needs it.
+    assert!(!stderr.contains("HINT-SET"), "{stderr}");
 }
 
 #[test]

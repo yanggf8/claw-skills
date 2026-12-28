@@ -1,7 +1,7 @@
 ---
 name: mindfulness-spirit
 description: 身心靈 × AI 系列文章自動產出，透過 persona-core 產生、檢查並發布專欄。
-version: 0.5.0
+version: 0.6.0
 author: yanggf
 always: false
 requires_bins: ["persona-core", "nullclaw"]
@@ -70,6 +70,13 @@ leaves in its work directory (`sources.tsv` + `N.txt`).
 defaults to the current one; starting the next season is a config edit, not a
 code change. `publish` and `main_image_url` are still read for operator
 visibility, but publish behavior is controlled by the persona-core column row.
+
+dev.to tags belong to the column (`persona-core columns update <slug> --tags
+"ai, ethics"`, migration 023). A run moves the article's title into frontmatter
+beside those tags and stores that copy (`publish.md` in the work directory;
+`body.md` stays as checked). `title_hint` is never changed: it is the topic a
+retry needs. Requires a persona-core with migration 023; without column tags the
+run warns and publishes without them.
 
 `checklist_provider` and `checklist_model` are required and go together: they
 name the model that picks the sources, edits the draft and checks the facts. It

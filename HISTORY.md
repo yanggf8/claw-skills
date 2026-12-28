@@ -9,6 +9,15 @@ this file is only the record of what changed and why.
 
 ---
 
+## mindfulness-spirit: title and tags in frontmatter (2026-12-28)
+
+A generated article reached dev.to without tags and with its title as the first line of the text,
+beside dev.to's own title. The operator had been adding both by hand. Tags now live on the
+persona-core column (migration 023) and the program writes them. The first version also set the
+installment's `title_hint` to the final title; review showed that a failed publish would then hand
+the retry a headline instead of the planned topic, so persona-core reads the title from the
+frontmatter instead.
+
 ## mindfulness-spirit: nothing goes out unchecked (2026-12-28)
 
 The first four articles of 有情之問 went out with source errors: a wrong pope, two unrelated
