@@ -9,7 +9,7 @@ use mindfulness_spirit::material::{parse_queries, parse_selection, Item};
 use mindfulness_spirit::pipeline::{sign, verified, MIN_BODY_CHARS};
 use mindfulness_spirit::prompt::splice;
 use mindfulness_spirit::verify::{
-    add_citations, apply_fixes, problems, sentences, shape_problems, without_signature};
+    add_citations, apply_fixes, delete, problems, sentences, shape_problems, without_signature};
 use std::cell::RefCell;
 
 fn source(id: usize, title: &str, text: &str) -> Source {
@@ -274,6 +274,50 @@ fn a_sentence_still_wrong_after_one_rewrite_is_deleted_and_the_rest_checked_agai
         &["P1 | 還是錯。"],
     );
     assert!(r.unwrap_err().contains("少了前一句"));
+}
+
+/// 「我們不該說：…！…」 minus its first half would be advice in our own voice.
+#[test]
+fn half_a_quotation_left_by_a_deletion_is_held() {
+    let quote = long("我們不該說：「它可以治病！靜坐就好。」");
+    let checks = RefCell::new(vec![
+        ok("S1 | opinion\nS2 | bad | 沒有依據\nS3 | opinion".into()),
+        ok("S1 | opinion\nS2 | bad | 沒有依據\nS3 | opinion".into()),
+        ok("S1 | opinion\nS2 | opinion".into()),
+    ]);
+    let r = verified(
+        &quote,
+        &sources(),
+        "{{SOURCES}}{{ARTICLE}}",
+        "{{PROBLEMS}}{{SOURCES}}{{ARTICLE}}",
+        &|_| checks.borrow_mut().remove(0),
+        &|_| ok("P1 | 我們不該這樣說：「它一定可以治病！".into()),
+        &|_, _| Ok(()),
+    );
+    assert!(r.unwrap_err().contains("引號不成對"));
+}
+
+#[test]
+fn a_flagged_heading_does_not_save_a_flagged_sentence_from_deletion() {
+    let both = || ok("S1 | bad | 標題錯\nS2 | bad | 人名錯誤".into());
+    let (r, n) = gate_with(
+        vec![both(), both(), ok("S1 | opinion".into())],
+        &["P1 | # 甲。\nP2 | 還是錯。", &format!("P1 | {}", long(""))],
+    );
+    assert_eq!((r, n), (Ok(long("")), 2));
+}
+
+#[test]
+fn deleting_from_a_list_keeps_the_step_and_leaves_no_bare_marker() {
+    let article = "# 題\n\n- 甲錯。乙對。\n- 丙錯。\n- 丁對。";
+    let p = problems(
+        &sentences(article),
+        &[],
+        "S1 | opinion\nS2 | bad | x\nS3 | opinion\nS4 | bad | y\nS5 | opinion",
+    );
+    let out = delete(article, &p);
+    assert!(out.starts_with("# 題\n\n- 乙對。\n"), "{out}");
+    assert!(out.ends_with("- 丁對。") && out.matches("- ").count() == 2, "{out}");
 }
 
 /// Otherwise the same words would go before the checker until it said yes.

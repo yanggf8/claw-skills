@@ -237,7 +237,7 @@ pub fn problems(sentences: &[String], sources: &[Source], reply: &str) -> Vec<Pr
 
 /// What the program can refuse without asking anyone: no title of its own
 /// (persona-core would publish the plan's working title instead, which nobody
-/// checked), and links or addresses the writer typed itself.
+/// checked), half a quotation, and links or addresses the writer typed itself.
 pub fn shape_problems(article: &str) -> Vec<Problem> {
     let mut out = Vec::new();
     let first = article.trim_start().lines().next().unwrap_or_default();
@@ -251,6 +251,15 @@ pub fn shape_problems(article: &str) -> Vec<Problem> {
         });
     }
     for line in article.lines() {
+        // Taking one sentence out of a quotation leaves the rest of it as the
+        // author's own words.
+        let count = |c: char| line.matches(c).count();
+        if count('「') != count('」') || count('『') != count('』') {
+            out.push(Problem {
+                sentence: line.trim().to_string(),
+                why: "引號不成對，可能只剩半段引言".into(),
+            });
+        }
         let lower = line.to_lowercase();
         if ["://", "](", "www."].iter().any(|m| lower.contains(m)) {
             out.push(Problem {
@@ -328,6 +337,9 @@ fn list_item(line: &str) -> bool {
 /// second check to refuse.
 pub fn apply_fixes(article: &str, problems: &[Problem], reply: &str) -> String {
     static GAPS: OnceLock<Regex> = OnceLock::new();
+    static MARKER: OnceLock<Regex> = OnceLock::new();
+    static BARE: OnceLock<Regex> = OnceLock::new();
+    let marker = MARKER.get_or_init(|| Regex::new(r"^(?:[-*]|\d+\.) ").expect("literal"));
     let mut out = article.to_string();
     for line in reply.lines() {
         let Some((n, text)) = line.trim().split_once('|') else {
@@ -345,9 +357,17 @@ pub fn apply_fixes(article: &str, problems: &[Problem], reply: &str) -> String {
         if text.is_empty() || problem.sentence.is_empty() {
             continue;
         }
-        let new = if text == "刪除" { "" } else { text };
+        // What follows a deleted first sentence is still that list step.
+        let new = if text == "刪除" {
+            marker.find(&problem.sentence).map_or("", |m| m.as_str())
+        } else {
+            text
+        };
         out = out.replacen(&problem.sentence, new, 1);
     }
+    let out = BARE
+        .get_or_init(|| Regex::new(r"(?m)^[ \t]*(?:[-*]|\d+\.)[ \t]*$").expect("literal"))
+        .replace_all(&out, "");
     GAPS.get_or_init(|| Regex::new(r"\n[ \t]*\n(?:[ \t]*\n)+").expect("literal"))
         .replace_all(&out, "\n\n")
         .into_owned()

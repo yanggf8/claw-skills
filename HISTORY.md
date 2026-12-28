@@ -22,7 +22,8 @@ it now has the fact check's cap. Evidence had to be twelve characters in any lan
 an eleven-character Chinese clause copied word for word; eight Chinese characters are now enough.
 And one correction round was all an article got; it now gets two, each followed by the full check.
 The second deletes instead of rewriting: a rehearsal was held because the replacement sentence was
-itself a new unsupported claim.
+itself a new unsupported claim. Review then showed that a deletion can leave half a
+quotation standing as the author's own advice, so an unpaired 「」 mark is a problem too.
 
 ## mindfulness-spirit: title and tags in frontmatter (2026-12-28)
 

@@ -292,13 +292,20 @@ pub fn verified(
                 verify::list(&problems)
             ));
         }
-        let last = n == MAX_REWRITES;
-        // A heading cannot go: without one the article has a hole or no title.
-        if last && problems.iter().all(|p| !p.sentence.starts_with('#')) {
-            text = verify::delete(&text, &problems);
-            keep(&format!("fixed-{n}.md"), &text)?;
-            n += 1;
-            continue;
+        let mut problems = problems;
+        if n == MAX_REWRITES {
+            // A heading cannot go: without one the article has a hole or no
+            // title. Those are still rewritten.
+            let (headings, rest): (Vec<_>, Vec<_>) = problems
+                .into_iter()
+                .partition(|p| p.sentence.starts_with('#'));
+            text = verify::delete(&text, &rest);
+            if headings.is_empty() {
+                keep(&format!("fixed-{n}.md"), &text)?;
+                n += 1;
+                continue;
+            }
+            problems = headings;
         }
         let prompt = crate::prompt::splice(
             rewrite_template,
@@ -316,7 +323,7 @@ pub fn verified(
         }
         let fixed = verify::apply_fixes(&text, &problems, &reply.stdout);
         keep(&format!("fixed-{n}.md"), &fixed)?;
-        if fixed == text {
+        if fixed == verify::apply_fixes(&text, &[], "") {
             return Err(format!(
                 "重寫沒有改動，還有 {} 句查核不過：\n{}",
                 problems.len(),

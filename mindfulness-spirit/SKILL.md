@@ -135,7 +135,7 @@ chose, and the installment stays `planned`.
    changes nothing ends the run. Still a problem: **nothing is stored or published**, the
    installment stays `planned`, the supervisor gets a Telegram message naming
    the sentences, and the run exits 1. An article without its own `# ` title,
-   or with a link the writer typed, is a problem too. Every other failed run
+   with an unpaired 「」 mark, or with a link the writer typed, is a problem too. Every other failed run
    also sends a message.
 7. On a line that states a fact without a citation, the program adds the sources
    the checker quoted; list steps resting on the same source as the last
