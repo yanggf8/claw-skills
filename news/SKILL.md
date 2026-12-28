@@ -24,6 +24,7 @@ git history if a rollback is ever needed. Publish the binary with
 ~/.nullclaw/skills/news/bin/news --deliver-to 7972814626
 ~/.nullclaw/skills/news/bin/news shadow-ai        # 直連 AI 段只寫檔、不投遞，見「AI 直連來源」
 ~/.nullclaw/skills/news/bin/news shadow-guide     # 做當天的正式 AI 段，寫檔供稍後的投遞使用，見「主看影片＋原文」
+~/.nullclaw/skills/news/bin/news audit [YYYY-MM-DD] [--story N]   # 核對某天的 AI 段（預設今天）：每則重點與原文並列、退稿原因、連結狀態、過去 7 天疑似重複、該次執行的統計；只讀不寫
 ```
 
 ## Options

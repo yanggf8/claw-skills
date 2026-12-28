@@ -17,6 +17,9 @@ pub enum Command {
     /// The AI section led by the operator's daily episode, written to a file;
     /// never delivers. Takes no arguments at all.
     ShadowGuide,
+    /// Print one guide file beside its sources for checking. Reads only.
+    /// `date` is `YYYY-MM-DD`; `None` is today.
+    Audit { date: Option<String>, story: Option<usize> },
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -35,7 +38,8 @@ usage: news [deliver] [--lang zh] [--deliver-to CHAT_ID] [--account NAME]
        news manage add    --topic NAME [--account NAME] [--deliver-to CHAT_ID]
        news manage remove --topic NAME [--account NAME] [--deliver-to CHAT_ID]
        news shadow-ai
-       news shadow-guide";
+       news shadow-guide
+       news audit [YYYY-MM-DD] [--story N]";
 
 fn value(args: &[String], i: &mut usize, flag: &str) -> Result<String, String> {
     *i += 1;
@@ -54,6 +58,7 @@ pub fn parse_args(argv: &[String]) -> Result<Command, String> {
                 Some(other) => Err(format!("unknown argument: {other}")),
             }
         }
+        Some("audit") => return parse_audit(&argv[1..]),
         Some("deliver") => &argv[1..],
         _ => argv,
     };
@@ -76,6 +81,27 @@ pub fn parse_args(argv: &[String]) -> Result<Command, String> {
         i += 1;
     }
     Ok(Command::Deliver(a))
+}
+
+fn parse_audit(argv: &[String]) -> Result<Command, String> {
+    let (mut date, mut story) = (None, None);
+    let mut i = 0;
+    while i < argv.len() {
+        match argv[i].as_str() {
+            "--story" => {
+                let n = value(argv, &mut i, "--story")?;
+                story = Some(n.parse().map_err(|_| format!("--story expects a number, got {n}"))?);
+            }
+            // Printed back by jiff, so the file name has one spelling.
+            d if date.is_none() && !d.starts_with('-') => {
+                let day: jiff::civil::Date = d.parse().map_err(|_| format!("not a date (YYYY-MM-DD): {d}"))?;
+                date = Some(day.to_string());
+            }
+            other => return Err(format!("unknown argument: {other}")),
+        }
+        i += 1;
+    }
+    Ok(Command::Audit { date, story })
 }
 
 fn parse_manage(argv: &[String]) -> Result<Command, String> {
@@ -199,6 +225,18 @@ mod tests {
             parse_args(&argv(&["--account", "main", "shadow-ai"])).unwrap_err(),
             "unknown argument: shadow-ai"
         );
+    }
+
+    #[test]
+    fn audit_takes_a_date_and_a_story_and_nothing_else() {
+        let audit = |a: &[&str]| parse_args(&argv(&[&["audit"], a].concat()));
+        assert_eq!(audit(&[]).unwrap(), Command::Audit { date: None, story: None });
+        assert_eq!(audit(&["2026-12-28", "--story", "3"]).unwrap(),
+            Command::Audit { date: Some("2026-12-28".into()), story: Some(3) });
+        for bad in [&["yesterday"][..], &["--story"], &["--story", "x"], &["--nope"],
+                    &["2026-12-28", "2026-12-27"], &["2026-13-01"]] {
+            assert!(audit(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

@@ -77,7 +77,7 @@ const EXCERPT_CHARS: usize = 7000;
 const MIN_BODY_CHARS: usize = 200;
 /// How many past days of this file count as already reported. It was two, and on
 /// 2026-12-28 a story the episode had led with on the 25th came back as ours.
-const RECENT_DAYS: i64 = 7;
+pub(crate) const RECENT_DAYS: i64 = 7;
 
 // ── config ───────────────────────────────────────────────────────────────────
 
@@ -576,6 +576,20 @@ fn read_page(it: &Item) -> Result<Page, String> {
     Ok(Page { label: host_label(&url), url, text, full, cites: cited(&html), report: None })
 }
 
+/// Does a printed link still open, and could this program read it again?
+pub(crate) fn link_status(url: &str) -> String {
+    match read_page(&item("", url, "", "")) {
+        Ok(p) if p.url == url => "打得開".into(),
+        Ok(p) => format!("打得開（轉到 {}）", p.url),
+        Err(why) => format!("⚠️ 程式讀不到（{why}）"),
+    }
+}
+
+/// The same for the episode, whose page has no article to read.
+pub(crate) fn opens(url: &str) -> String {
+    http_get(url, HTTP_TIMEOUT).map_or_else(|e| format!("⚠️ 打不開（{e}）"), |_| "打得開".into())
+}
+
 /// Links to papers and repositories in a page, first mention first.
 pub fn cited(html: &str) -> Vec<String> {
     static CITED: OnceLock<Regex> = OnceLock::new();
@@ -593,7 +607,7 @@ pub fn cited(html: &str) -> Vec<String> {
 }
 
 /// The names and figures that identify a topic.
-fn key_terms(text: &str) -> HashSet<String> {
+pub(crate) fn key_terms(text: &str) -> HashSet<String> {
     let mut terms: HashSet<String> =
         latin_tokens(text).into_iter().filter(|t| t.len() >= 3).collect();
     terms.extend(figures(text).into_iter().filter(|f| f.len() >= 2));
@@ -683,7 +697,7 @@ pub fn original_of(cites: &[String], topic: &str, open: impl Fn(&str) -> Option<
 }
 
 /// Run `f` over `0..n` on a few threads, results in order.
-fn parallel<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+pub(crate) fn parallel<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let next = AtomicUsize::new(0);
     let done: Mutex<Vec<(usize, T)>> = Mutex::new(Vec::new());
     std::thread::scope(|s| {

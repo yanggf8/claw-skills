@@ -2,6 +2,7 @@
 
 pub mod alert;
 pub mod agent;
+pub mod audit;
 pub mod cache;
 pub mod cli;
 pub mod config;

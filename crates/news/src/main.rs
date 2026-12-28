@@ -48,13 +48,17 @@ fn main() {
             &taipei_date_str(),
             &mut out,
         )),
+        Command::Audit { date, story } => {
+            let date = date.unwrap_or_else(|| news::cache::safe_date(&taipei_date_str()));
+            std::process::exit(news::audit::run_audit(&date, story, &mut out))
+        }
         other => std::process::exit(run_manage(&other, &mut out, &mut err)),
     }
 }
 
 fn run_manage(command: &Command, out: &mut impl Write, err: &mut impl Write) -> i32 {
     let (output, account, deliver_to) = match command {
-        Command::Deliver(_) | Command::ShadowAi | Command::ShadowGuide => unreachable!("handled by the caller"),
+        Command::Deliver(_) | Command::ShadowAi | Command::ShadowGuide | Command::Audit { .. } => unreachable!("handled by the caller"),
         Command::ManageList {
             account,
             deliver_to,
