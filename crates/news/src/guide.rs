@@ -75,8 +75,9 @@ const MAX_OPENS: usize = 8;
 const MAX_CITED: usize = 4;
 const EXCERPT_CHARS: usize = 7000;
 const MIN_BODY_CHARS: usize = 200;
-/// How many past days of this file count as already reported.
-const RECENT_DAYS: i64 = 2;
+/// How many past days of this file count as already reported. It was two, and on
+/// 2026-12-28 a story the episode had led with on the 25th came back as ours.
+const RECENT_DAYS: i64 = 7;
 
 // ── config ───────────────────────────────────────────────────────────────────
 
@@ -868,7 +869,7 @@ fn pick_supplement(cfg: &GuideConfig, ours: &[Item], covered: &[String], recent:
     ask_usable(ask, "guide_supplement", &format!(
         "以下是今天的 AI 新聞候選：\n{}\n\n\
 主要來源今天已經報過這些題目：\n{}\n\n\
-前兩天我們已經報過：\n{}\n\n\
+過去 {RECENT_DAYS} 天我們已經報過：\n{}\n\n\
 挑出最多 {} 則值得補充的，重要的排前面。\n\
 - 和上面兩份清單講同一件事的一律不選，除非有新的進展\n\
 - 同一件事只選一則\n\
@@ -900,6 +901,7 @@ const RULES: &str = "\
 - 寫給沒看過原文的一般讀者：每句都要有主詞、用白話，不要放指令參數、程式碼或沒解釋的縮寫\n\
 - 內文沒寫年份就不要加年份\n\
 - 公司、人名、產品名照內文的寫法；內文沒有中文名就用英文原名，不要自己翻。其他文字不要夾英文單字\n\
+- cryptography、encryption 這類保護資料的技術寫「加密技術」或「加密演算法」，不要寫成「密碼」；登入用的 password 才寫「密碼」\n\
 - 內文沒寫是誰做的，就不要寫是誰\n\
 - 第一句講發生了什麼事，第二句講最重要的細節、限制或對使用者的影響；內文不夠寫兩句就只寫一句\n\
 - 不要把內文裡不同的事實併成一件；「可能」「疑似」「約」「至少」這類限定詞要保留\n\
@@ -1260,7 +1262,7 @@ fn recent_files(date: &str) -> String {
 }
 
 /// Did one of `files` print this link? Their headings are Chinese and a feed's
-/// titles often English, so the model picked the same article two days running.
+/// titles often English, so the model picked the same article again.
 fn printed(files: &str, url: &str) -> bool {
     files.contains(&format!("]({url})"))
 }
