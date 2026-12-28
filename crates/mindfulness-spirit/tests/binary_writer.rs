@@ -140,7 +140,8 @@ fn run_with_publish(
 
     // Fake nullclaw: record argv (one `argN=value` per line, `call-end`
     // between calls), then print the same passable text for writer and
-    // reviewer alike (neither may be "too short" against the other).
+    // reviewer alike (neither may be "too short" against the other). A review
+    // call without a raised output cap is cut off, as the real one was.
     write_exe(
         &home.join("nullclaw/zig-out/bin/nullclaw"),
         &format!(
@@ -152,6 +153,7 @@ fn run_with_publish(
                *QUERIES*) printf 'Q: topic words\\n' ;;\n\
                *SELECT*) printf '1,2\\n' ;;\n\
                *FACTCHECK*) printf '{ruling}\\n' ;;\n\
+               *'review this'*) case \"$*\" in *'--max-tokens 32000'*) printf '# {article}。\\n' ;; *) echo ResponseTruncated >&2; exit 1 ;; esac ;;\n\
                *) printf '# {article}。\\n' ;;\n\
              esac\n",
             log = argv_log.display(),

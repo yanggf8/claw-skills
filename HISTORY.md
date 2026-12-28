@@ -9,6 +9,19 @@ this file is only the record of what changed and why.
 
 ---
 
+## mindfulness-spirit: practice in the article, and three false stops (2026-12-28)
+
+A full rehearsal of the W7 topic read like a technology column: all four searches looked for news,
+so no source spoke for any tradition, and the writer may not claim what no source says. Two of the
+four searches now look for how a tradition practises the subject, the picks alternate, and a third
+of the article is practice.
+
+Rehearsing that found three ways a sound article could be held. The editing pass ran on nullclaw's
+default output cap, so a long draft came back truncated and the fallback model edited it instead;
+it now has the fact check's cap. Evidence had to be twelve characters in any language, which refused
+an eleven-character Chinese clause copied word for word; eight Chinese characters are now enough.
+And one correction round was all an article got; it now gets two, each followed by the full check.
+
 ## mindfulness-spirit: title and tags in frontmatter (2026-12-28)
 
 A generated article reached dev.to without tags and with its title as the first line of the text,

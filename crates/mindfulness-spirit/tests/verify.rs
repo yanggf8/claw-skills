@@ -6,7 +6,7 @@ use mindfulness_spirit::agent::Output;
 use mindfulness_spirit::config::ModelChoice;
 use mindfulness_spirit::fulltext::{byline, clip_bytes, load, paragraphs, readable, save, Source};
 use mindfulness_spirit::material::{parse_queries, parse_selection, Item};
-use mindfulness_spirit::pipeline::{sign, verified, MIN_BODY_CHARS};
+use mindfulness_spirit::pipeline::{sign, verified, MAX_REWRITES, MIN_BODY_CHARS};
 use mindfulness_spirit::prompt::splice;
 use mindfulness_spirit::verify::{
     add_citations, apply_fixes, problems, sentences, shape_problems, without_signature};
@@ -85,6 +85,17 @@ fn quote_marks_and_spacing_do_not_decide_a_match_and_an_ellipsis_joins_two_parts
 #[test]
 fn a_few_words_are_too_little_evidence() {
     assert_eq!(why("良十四世說了話。[來源 #1]", "S1 | fact | #1: Pope Leo").len(), 1);
+}
+
+#[test]
+fn a_short_chinese_clause_is_evidence_and_a_bare_phrase_is_not() {
+    let zh = [source(1, "題", "靠著信仰的幫助，我們可以操練溫柔與節制，竭力活出教導。")];
+    let left = |q: &str| {
+        problems(&sentences("他談操練。[來源 #1]"), &zh, &format!("S1 | fact | #1: {q}")).len()
+    };
+    assert_eq!(left("我們可以操練溫柔與節制"), 0);
+    assert_eq!(left("溫柔與節制"), 1);
+    assert_eq!(left("我們應該操練溫柔與節制"), 1);
 }
 
 #[test]
@@ -216,12 +227,31 @@ fn a_rewrite_is_checked_again_and_its_text_is_what_goes_out() {
 }
 
 #[test]
-fn a_second_failure_holds_the_article_and_names_the_sentence() {
+fn an_article_still_wrong_after_every_rewrite_is_held_and_names_the_sentence() {
     let bad = || ok("S1 | opinion\nS2 | bad | 人名錯誤".into());
-    let (r, n) = gate(&long("錯的。"), vec![bad(), bad()], ok("P1 | 還是錯。".into()));
+    let (r, n) = gate(&long("錯的。"), vec![bad(), bad(), bad()], ok("P1 | 還是錯。".into()));
     let e = r.unwrap_err();
     assert!(e.contains("還是錯。") && e.contains("人名錯誤"), "{e}");
-    assert_eq!(n, 1);
+    assert_eq!(n, MAX_REWRITES);
+}
+
+#[test]
+fn a_second_rewrite_may_settle_what_the_first_did_not() {
+    let bad = || ok("S1 | opinion\nS2 | bad | 人名錯誤".into());
+    let (r, n) = gate(
+        &long("錯的。"),
+        vec![bad(), bad(), ok("S1 | opinion".into())],
+        ok("P1 | 刪除".into()),
+    );
+    // The sentence is gone after the first; the checker's stale second ruling
+    // names nothing, so that pass is already clean.
+    assert_eq!((r, n), (Ok(long("")), 1));
+    let (r, n) = gate(
+        &long("錯的。"),
+        vec![bad(), bad(), ok("S1 | opinion\nS2 | opinion".into())],
+        ok("P1 | 改好了。".into()),
+    );
+    assert_eq!((r, n), (Ok(long("改好了。")), 2));
 }
 
 #[test]
@@ -274,6 +304,16 @@ fn a_line_with_facts_and_no_source_gets_the_ones_it_was_checked_against() {
         add_citations(article, reply),
         "# 題\n\n甲說。乙說。[來源 #1][來源 #2]\n\n丙說。[來源 #1]\n\n你呢？"
     );
+}
+
+#[test]
+fn list_steps_from_one_source_are_marked_once() {
+    let article = "# 題\n\n步驟如下：甲說。[來源 #1]\n\n- 一。\n- 二。\n- 三。\n\n1. 四。\n2. 五。\n\n丙說。";
+    let reply = "S1 | opinion\nS2 | fact | #1: x\nS3 | fact | #1: x\nS4 | fact | #1: x\nS5 | fact | #2: x\n\
+                 S6 | fact | #2: x\nS7 | fact | #2: x\nS8 | fact | #2: x";
+    let out = add_citations(article, reply);
+    assert!(out.contains("- 一。\n- 二。\n- 三。[來源 #2]\n"), "{out}");
+    assert!(out.ends_with("1. 四。\n2. 五。\n\n丙說。[來源 #2]"), "{out}");
 }
 
 // ── reading pages ────────────────────────────────────────────────────────────
