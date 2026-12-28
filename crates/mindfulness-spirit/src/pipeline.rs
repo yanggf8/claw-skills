@@ -330,6 +330,54 @@ pub fn sign(body: &str, signature: &str, checker: &ModelChoice) -> String {
     )
 }
 
+/// The `tags:` value `persona-core columns get` prints when the column has one.
+/// Column-level lines are not indented and come before the installments, so an
+/// installment's text can never be read as the column's tags.
+pub fn column_tags(column: &str) -> Option<&str> {
+    column
+        .lines()
+        .take_while(|l| *l != "installments:")
+        .find_map(|l| l.strip_prefix("tags: "))
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+}
+
+/// The article as published: the title moves from the first line into
+/// frontmatter, where dev.to and persona-core take it from (left in place it
+/// would show twice), beside the column's tags.
+pub fn with_frontmatter(article: &str, tags: Option<&str>) -> Result<String, String> {
+    let article = article.trim_start();
+    let (first, rest) = article.split_once('\n').unwrap_or((article, ""));
+    let title = first
+        .strip_prefix("# ")
+        .map(plain_title)
+        .filter(|t| !t.is_empty())
+        .ok_or("the article does not start with a `# ` title")?;
+    let quoted = title.replace('\\', "\\\\").replace('"', "\\\"");
+    let tags = tags.map(|t| format!("tags: {t}\n")).unwrap_or_default();
+    Ok(format!(
+        "---\ntitle: \"{quoted}\"\npublished: true\n{tags}---\n\n{}",
+        rest.trim_start()
+    ))
+}
+
+/// A title is one line of plain text: no source marks (they become links) and
+/// no control or line-separator characters (they break the frontmatter).
+fn plain_title(raw: &str) -> String {
+    let mut text = raw.to_string();
+    while let Some(start) = text.find("[來源 #") {
+        let Some(len) = text[start..].find(']') else {
+            break;
+        };
+        text.replace_range(start..start + len + 1, "");
+    }
+    text.chars()
+        .filter(|c| !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}'))
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
 /// One checking pass: the unsettled sentences and the checker's raw reply.
 ///
 /// `Err` means the check itself did not happen, which is never a pass.

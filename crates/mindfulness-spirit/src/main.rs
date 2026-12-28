@@ -527,7 +527,32 @@ fn store_and_publish(
     };
     let _ = writeln!(out, "Prepared installment: {id}");
 
-    let body_arg = format!("@{}", body_path.display());
+    // Read before anything is stored: a failure here leaves the row as it was.
+    let column = match personacore::call(
+        &["columns", "get", &settings.column_slug],
+        false,
+        out,
+        err,
+    ) {
+        Ok(s) => s,
+        Err(e) => return report(&e, err),
+    };
+    let tags = pipeline::column_tags(&column);
+    if tags.is_none() {
+        let _ = writeln!(err, "[tags] the column has no tags; publishing without them");
+    }
+    // A separate file: `check` can still be run on the article itself.
+    let publish_path = body_path.with_file_name("publish.md");
+    let written = std::fs::read_to_string(body_path)
+        .map_err(|e| e.to_string())
+        .and_then(|article| pipeline::with_frontmatter(&article, tags))
+        .and_then(|text| std::fs::write(&publish_path, text).map_err(|e| e.to_string()));
+    if let Err(e) = written {
+        let _ = writeln!(err, "ERROR: cannot prepare the article for dev.to: {e}");
+        return 1;
+    }
+
+    let body_arg = format!("@{}", publish_path.display());
     let material_arg = format!("@{}", material_path.display());
     if let Err(e) = personacore::call(
         &[
