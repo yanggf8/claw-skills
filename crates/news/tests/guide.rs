@@ -4,7 +4,7 @@ mod support;
 
 use news::direct::{ConfigError, DirectReport};
 use news::guide::{
-    ask_reviewer, cited, original_of, review, stories, Page, Reviewer,
+    ask_reviewer, cited, original_of, outward, own_links, review, stories, Page, Reviewer,
     figures_supported, find_episode, load_config, numbered_fields, page_text,
     proven_fault, reading_length, run_shadow_guide_with,
 };
@@ -103,6 +103,7 @@ fn an_official_page_about_something_else_loses_to_the_page_naming_the_story() {
         "guide_write" => "1 | 筆記公開 | 共 222 篇",
         "guide_check" => "1 | OK",
         "guide_same" => "1 | SAME",
+        "guide_twice" => "DUP | NONE",
         "guide_review" => APPROVED,
         // Its only candidate was taken by the topic, so nobody asks for more.
         v => panic!("unexpected variant {v}"),
@@ -136,6 +137,7 @@ fn a_supplement_page_retelling_a_topic_is_left_out() {
         "guide_write" => "1 | 火箭上市 | 火箭已經推出",
         "guide_check" => "1 | OK",
         "guide_same" => "1 | SAME",
+        "guide_twice" => "DUP | NONE",
         "guide_review" => APPROVED,
         v => panic!("unexpected variant {v}"),
     }.into()));
@@ -214,9 +216,9 @@ fn a_reply_without_an_answer_is_asked_for_once_more() {
     }
 }
 
-const APPROVED: &str = "1 | OK\n2 | OK";
+const APPROVED: &str = "1 | OK\n2 | OK\n3 | OK";
 
-/// Story 1 is the Acme topic, story 2 the one supplement.
+/// Story 1 is the Acme topic, story 2 the supplement, story 3 its stand-in.
 #[test]
 fn only_what_the_reviewer_approves_is_printed() {
     let run_with = |verdicts: Option<&'static str>, readings: usize| {
@@ -236,14 +238,14 @@ fn only_what_the_reviewer_approves_is_printed() {
         (out, text, serde_json::from_str::<serde_json::Value>(&audit).unwrap())
     };
 
-    let (out, text, audit) = run_with(Some("1 | NO | 3000 | 不對\n2 | OK"), 2);
+    let (out, text, audit) = run_with(Some("1 | NO | 3000 | 不對\n2 | OK\n3 | OK"), 2);
     assert_eq!(out, markers("ok"));
     assert!(text.contains("*Acme 發表 Rocket & Co*\n[") && !text.contains("3000"), "{text}");
     assert!(text.contains("立法院已經通過"), "{text}");
     assert_eq!(audit[0]["review"][1]["sentence"], "搭載 3000 具引擎");
     assert_eq!(audit[0]["review"][0]["notes"][1], "不對");
 
-    let (_, text, _) = run_with(Some("1 | PAGE | 另一件事\n2 | PAGE | 另一件事"), 1);
+    let (_, text, _) = run_with(Some("1 | PAGE | 另一件事\n2 | PAGE | 另一件事\n3 | PAGE | 另一件事"), 1);
     assert!(text.contains("Acme 發表 Rocket & Co：❌ 沒找到可靠來源"), "{text}");
     assert!(text.contains("（今天沒有可用的補充）") && !text.contains("/rocket"), "{text}");
 
@@ -276,6 +278,7 @@ fn a_paper_is_searched_by_its_name_and_beats_the_second_hand_site() {
         "guide_write" => "1 | 機器人論文 | 程式會寫動作",
         "guide_check" => "1 | OK",
         "guide_same" => "1 | SAME",
+        "guide_twice" => "DUP | NONE",
         "guide_review" => APPROVED,
         v => panic!("unexpected variant {v}"),
     }.into()));
@@ -300,6 +303,7 @@ fn a_page_telling_another_story_gives_way_to_the_next_one_that_tells_it() {
         "guide_match" => "1 | 1,2",
         "guide_same" if both_wrong || p.contains("tops the ranking") => "1 | OTHER | 排行榜",
         "guide_same" => "1 | SAME",
+        "guide_twice" => "DUP | NONE",
         "guide_write" => "1 | 火箭拒絕 | 火箭寫了一段拒絕",
         "guide_check" => "1 | OK",
         "guide_review" => APPROVED,
@@ -335,6 +339,7 @@ fn a_report_with_a_chart_placeholder_is_read_and_a_bot_check_is_recorded() {
         "guide_queries" => "1 | Acme Rocket",
         "guide_match" => "1 | 1,2,3,4",
         "guide_same" => "1 | SAME",
+        "guide_twice" => "DUP | NONE",
         "guide_write" => "1 | Acme 火箭上市 | 搭載 3000 具引擎",
         "guide_check" => "1 | OK",
         "guide_review" => APPROVED,
@@ -389,7 +394,7 @@ fn a_second_hand_page_leads_to_the_original_it_links() {
 
     let open = |url: &str| {
         let full = if url.ends_with("35514") { "SIMON solves 98.4% of scenes" } else { "Eureka writes rewards" };
-        Some(Page { url: url.into(), label: String::new(), text: full.into(), full: full.into(), cites: vec![], report: None })
+        Some(Page { url: url.into(), label: String::new(), text: full.into(), full: full.into(), cites: vec![], links: vec![], report: None })
     };
     let found = |topic| original_of(&cites, topic, open).map(|p| p.url);
     assert_eq!(found("論文 SIMON：教機器人").as_deref(), Some("https://arxiv.org/abs/2612.35514"));
@@ -399,9 +404,50 @@ fn a_second_hand_page_leads_to_the_original_it_links() {
 }
 
 #[test]
+fn a_blog_leads_to_the_notes_on_the_site_the_topic_names() {
+    let html = r#"<a href="https://blog.example/tag/ssh">t</a> <a class="x" href='https://www.openssh.org/'>home</a>
+<a href="https://www.openssh.org/donations.html">d</a> <a href="https://www.openssh.org/txt/release-10.7#new">notes</a>
+<a href="https://news.google.com/publications/openssh">g</a> <a href="https://other.example/openssh-10.7">o</a>"#;
+    let links = outward(html, "blog.example");
+    assert_eq!(links.len(), 4, "{links:?}");
+    assert_eq!(own_links(links.iter(), "OpenSSH 10.7：改成更常發版"),
+        ["https://www.openssh.org/txt/release-10.7", "https://www.openssh.org/donations.html"]);
+    assert!(own_links(links.iter(), "OpenSSH 出事了").is_empty(), "one name is on every page of its site");
+    assert!(own_links(links.iter(), "Violet 10.7 上市").is_empty());
+}
+
+#[test]
+fn a_supplement_told_above_is_replaced_by_the_next_one() {
+    let env = Env::new();
+    let stub = site(channel("AI 日報 11/17", PUBLISHED, CHAPTERS));
+    // Prepared: 資安新法, then 評測. The first tells what the main part told.
+    let (code, out, text) = run(&env, &stub, &|v, p| match v {
+        "guide_twice" => {
+            assert!(p.contains("主1. Acme 火箭上市｜搭載 3000 具引擎") && p.contains("補1. 資安新法三讀｜") && p.contains("補2. 評測出爐｜"), "{p}");
+            Some("DUP | 1".into())
+        }
+        _ => answers(v, p),
+    });
+    assert_eq!((code, out), (0, markers("ok")), "{text}");
+    let extra = text.split("我們的補充").nth(1).unwrap();
+    assert!(extra.contains("1. *評測出爐*") && !extra.contains("資安新法"), "{text}");
+    let audit = std::fs::read_to_string(path(&env).with_extension("audit.json")).unwrap();
+    assert!(!audit.contains("資安新法"), "the audit lists what was printed: {audit}");
+}
+
+#[test]
+fn a_comparison_without_an_answer_is_degraded_and_keeps_the_stories() {
+    let env = Env::new();
+    let stub = site(channel("AI 日報 11/17", PUBLISHED, CHAPTERS));
+    let (_, out, text) = run(&env, &stub, &|v, p| if v == "guide_twice" { None } else { answers(v, p) });
+    assert_eq!(out, markers("degraded"), "{text}");
+    assert_eq!(text.split("我們的補充").nth(1).unwrap().matches("](http").count(), 1, "{text}");
+}
+
+#[test]
 fn an_original_that_does_not_tell_the_story_gives_way_to_the_report() {
     let page = |url: &str, text: &str, report| Page {
-        url: url.into(), label: url.into(), text: text.into(), full: text.into(), cites: vec![], report };
+        url: url.into(), label: url.into(), text: text.into(), full: text.into(), cites: vec![], links: vec![], report };
     // `repo` is what the writer makes of the original; returns the link kept.
     let link = |repo: &'static str, report: &'static str| {
         let news = page("news", "The Violet phone costs 99 dollars", None);
@@ -447,7 +493,7 @@ fn what_the_reviewer_sends_back_is_rewritten_and_read_again() {
     let env = Env::new();
     let stub = site(channel("AI 日報 11/17", PUBLISHED, CHAPTERS));
     let (_, out, text) = run(&env, &stub, &|v, p| Some(match v {
-        "guide_review" if p.contains("重點：搭載 3000 具引擎") => "1 | NO | 搭載 | 主詞不明\n2 | OK",
+        "guide_review" if p.contains("重點：搭載 3000 具引擎") => "1 | NO | 搭載 | 主詞不明\n2 | OK\n3 | OK",
         "guide_review" => {
             assert!(p.contains("有 1 則") && p.contains("重點：火箭有 3000 具引擎"), "{p}");
             "1 | OK"
@@ -466,7 +512,7 @@ fn rescued(draft: &str, last: Option<&str>) -> (String, String, serde_json::Valu
     let env = Env::new();
     let stub = site(channel("AI 日報 11/17", PUBLISHED, CHAPTERS));
     let (_, out, text) = run(&env, &stub, &|v, p| match v {
-        "guide_review" if p.contains("重點：搭載 3000 具引擎") => Some("1 | NO | 搭載 | 主詞不明\n2 | OK".into()),
+        "guide_review" if p.contains("重點：搭載 3000 具引擎") => Some("1 | NO | 搭載 | 主詞不明\n2 | OK\n3 | OK".into()),
         "guide_review" => {
             assert!(p.contains("有 1 則") && !p.contains("主詞不明"), "a fresh reading: {p}");
             Some(last.expect("this draft must not reach a reading").into())
@@ -552,6 +598,7 @@ fn answers(variant: &str, prompt: &str) -> Option<String> {
         "guide_supplement" => "2,1",
         "guide_check" => "1 | OK",
         "guide_same" => "1 | SAME",
+        "guide_twice" => "DUP | NONE",
         "guide_review" => APPROVED,
         "guide_rewrite" => "1 | NO",
         "guide_write" if prompt.contains("Acme") => "1 | Acme 火箭上市 | 搭載 3000 具引擎",
