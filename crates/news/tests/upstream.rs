@@ -645,6 +645,27 @@ fn a_refused_connection_returns_at_once_rather_than_stalling() {
 }
 
 #[test]
+fn a_section_feed_says_why_it_gave_nothing() {
+    use std::io::{Read, Write};
+    let answer = |head: &'static str, body: &'static str| {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/rss", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let _ = s.read(&mut [0u8; 2048]);
+            let _ = write!(s, "HTTP/1.1 {head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        });
+        news::feed::fetch_feed_or_reason(&url, 5, std::time::Duration::from_secs(5)).unwrap_err()
+    };
+    assert!(answer("503 Busy", "").starts_with("HTTP 503"));
+    assert_eq!(answer("200 OK", "<rss></rss>"), "no items in a 11-byte answer");
+    let refused = news::feed::fetch_feed_or_reason(
+        "http://127.0.0.1:1/rss", 5, std::time::Duration::from_secs(1),
+    );
+    assert!(refused.unwrap_err().starts_with("transport error ("));
+}
+
+#[test]
 fn an_unreachable_host_is_bounded_by_the_budget_it_was_given() {
     // TEST-NET-3: reserved for documentation, routed nowhere, so the connect
     // hangs rather than being refused. That is the case the missing

@@ -21,8 +21,8 @@ use support::*;
 struct Feeds;
 
 impl FeedSource for Feeds {
-    fn builtin(&self, name: &str) -> Vec<Item> {
-        match name {
+    fn builtin(&self, name: &str) -> Result<Vec<Item>, String> {
+        Ok(match name {
             "ai_us" => items("a", &[D1, D2]),
             "tech" => items("t", &["美光擴大記憶體產能投資", "三星晶圓代工良率提升"]),
             "general" => items(
@@ -30,7 +30,7 @@ impl FeedSource for Feeds {
                 &["Taipei mayor and premier trade barbs over solar farms", "國際油價連三日下跌"],
             ),
             _ => Vec::new(),
-        }
+        })
     }
     fn topic(&self, _: &str) -> Vec<Item> {
         items(

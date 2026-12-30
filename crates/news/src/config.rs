@@ -188,6 +188,13 @@ pub fn llm_post_dedup_enabled() -> bool {
     env_flag("NEWS_LLM_POST_DEDUP")
 }
 
+/// How many times a section feed that came back empty is fetched again, and the
+/// pause before each.
+pub const SECTION_FEED_RETRIES: usize = 2;
+pub fn section_feed_retry_pause_secs() -> u64 {
+    env_usize("NEWS_FEED_RETRY_PAUSE", 5) as u64
+}
+
 /// A synthetic timeout means the provider stalled after stream-start; one retry
 /// usually lands in seconds. The retry gets a shorter budget than the original
 /// so a wedged provider cannot spend the stall twice.

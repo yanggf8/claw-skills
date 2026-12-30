@@ -41,6 +41,7 @@ impl Env {
         let bin = home.join("nullclaw/zig-out/bin");
         std::fs::create_dir_all(&bin).unwrap();
         // resp.<n> for the nth call, else resp.default; each prompt recorded.
+        std::env::set_var("NEWS_FEED_RETRY_PAUSE", "0");
         std::fs::write(
             bin.join("nullclaw"),
             r#"#!/bin/sh
@@ -285,14 +286,14 @@ impl TestFeeds {
 }
 
 impl FeedSource for TestFeeds {
-    fn builtin(&self, name: &str) -> Vec<Item> {
+    fn builtin(&self, name: &str) -> Result<Vec<Item>, String> {
         self.asked.lock().unwrap().push(name.to_string());
-        match name {
+        Ok(match name {
             "ai_us" => google_ai(),
             "tech" => google_tech(),
             "general" => google_general(),
             _ => Vec::new(),
-        }
+        })
     }
     fn topic(&self, topic: &str) -> Vec<Item> {
         self.asked.lock().unwrap().push(format!("topic:{topic}"));
@@ -1249,8 +1250,8 @@ fn without_a_usable_guide_the_feeds_ai_section_is_delivered_with_an_alert() {
 fn the_guide_goes_out_even_when_every_other_feed_is_empty() {
     struct Dead;
     impl FeedSource for Dead {
-        fn builtin(&self, _: &str) -> Vec<Item> {
-            Vec::new()
+        fn builtin(&self, _: &str) -> Result<Vec<Item>, String> {
+            Err("HTTP 503".into())
         }
         fn topic(&self, _: &str) -> Vec<Item> {
             Vec::new()
@@ -1267,6 +1268,66 @@ fn the_guide_goes_out_even_when_every_other_feed_is_empty() {
     assert_eq!(code, 0);
     assert!(out.starts_with(GUIDE), "{out}");
     assert_eq!(alert_reasons(&env), ["all_feeds_empty"]);
+}
+
+/// The tech feed gives nothing `empty` times, then its items.
+struct Flaky {
+    empty: usize,
+    asked: Mutex<usize>,
+}
+
+impl FeedSource for Flaky {
+    fn builtin(&self, name: &str) -> Result<Vec<Item>, String> {
+        if name == "tech" {
+            let mut asked = self.asked.lock().unwrap();
+            *asked += 1;
+            if *asked <= self.empty {
+                return Err("HTTP 503".into());
+            }
+        }
+        TestFeeds::default().builtin(name)
+    }
+    fn topic(&self, _: &str) -> Vec<Item> {
+        panic!("no topics in the default digest")
+    }
+    fn direct_ai(&self) -> Result<(Vec<Item>, DirectReport), ConfigError> {
+        panic!("the guide is the AI section")
+    }
+}
+
+fn flaky_run(env: &Env, empty: usize) -> (String, usize) {
+    guide_day(env, Some(r#"[{"url":"https://acme.example/a_b"}]"#));
+    let feeds = Flaky { empty, asked: Mutex::new(0) };
+    let mut out: Vec<u8> = Vec::new();
+    assert_eq!(run_deliver(&default_args(), &feeds, DATE, &google_cache(), &mut out), 0);
+    let asked = *feeds.asked.lock().unwrap();
+    (String::from_utf8(out).unwrap(), asked)
+}
+
+#[test]
+fn a_section_feed_that_comes_back_is_fetched_again_without_an_alert() {
+    let env = Env::new();
+    env.reply(1, TECH_REPLY);
+    env.reply(2, GENERAL_REPLY);
+    let (out, asked) = flaky_run(&env, 2);
+    assert_eq!(asked, 3);
+    assert!(out.contains("美光") && !out.contains("抓不到"), "{out}");
+    assert!(alert_reasons(&env).is_empty());
+    let tries: Vec<_> = env.traces("section_feed_empty").iter()
+        .map(|t| (t["feed"].clone(), t["attempt"].clone(), t["reason"].clone())).collect();
+    assert_eq!(tries, [("tech".into(), 1.into(), "HTTP 503".into()), ("tech".into(), 2.into(), "HTTP 503".into())]);
+}
+
+#[test]
+fn a_section_feed_that_stays_empty_is_reported_not_called_a_day_without_news() {
+    let env = Env::new();
+    env.reply(1, GENERAL_REPLY);
+    let (out, asked) = flaky_run(&env, usize::MAX);
+    assert_eq!(asked, 3);
+    assert!(out.contains(&format!("**💻 科技 & 半導體**\n{}\n", news::validate::FEED_DOWN)), "{out}");
+    assert!(out.contains("颱風") && !out.contains("今日無相關新聞"), "{out}");
+    assert_eq!(alert_reasons(&env), ["section_feed_empty"]);
+    assert!(alert_details(&env)[0].contains("tech: HTTP 503"), "{:?}", alert_details(&env));
 }
 
 #[test]

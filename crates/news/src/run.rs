@@ -26,7 +26,8 @@ use crate::cli::{self, DeliverArgs};
 use crate::deliver::deliver_news;
 use crate::digest::{summarize_llm_custom, summarize_llm_sourced, summarize_sections};
 use crate::direct::{direct_ai_from_config, ConfigError, DirectReport, FeedReport};
-use crate::feed::{fetch_feed, topic_feed_url};
+use crate::config::{section_feed_retry_pause_secs, SECTION_FEED_RETRIES};
+use crate::feed::{fetch_feed, fetch_feed_or_reason, topic_feed_url};
 use crate::hant::to_traditional_markdown;
 use crate::precheck::{tier1_filter_items, SharedCache};
 use crate::sources::{resolve_ai_sources, AiSources};
@@ -41,8 +42,8 @@ pub const GOOGLE_AI_FEEDS: [&str; 4] = ["ai_us", "ai_labs", "ai_cn", "ai_tw"];
 
 /// Every upstream a run reads.
 pub trait FeedSource {
-    /// A built-in Google feed by name (`feed::FEEDS`).
-    fn builtin(&self, name: &str) -> Vec<Item>;
+    /// A built-in Google feed by name (`feed::FEEDS`), or why it gave nothing.
+    fn builtin(&self, name: &str) -> Result<Vec<Item>, String>;
     /// One custom topic's Google search.
     fn topic(&self, topic: &str) -> Vec<Item>;
     /// The operator's direct AI feeds (spec §1–§4).
@@ -53,11 +54,9 @@ pub trait FeedSource {
 pub struct LiveFeeds;
 
 impl FeedSource for LiveFeeds {
-    fn builtin(&self, name: &str) -> Vec<Item> {
-        match crate::feed::feed_url(name) {
-            Some(url) => fetch_feed(url, FEED_MAX_ITEMS, FEED_TIMEOUT),
-            None => Vec::new(),
-        }
+    fn builtin(&self, name: &str) -> Result<Vec<Item>, String> {
+        let url = crate::feed::feed_url(name).ok_or("no such feed")?;
+        fetch_feed_or_reason(url, FEED_MAX_ITEMS, FEED_TIMEOUT)
     }
 
     fn topic(&self, topic: &str) -> Vec<Item> {
@@ -152,25 +151,68 @@ pub fn fetch_default_feeds(
     sources: AiSources,
     ctx: &AlertContext,
     feeds: &dyn FeedSource,
-) -> Vec<(String, Vec<Item>)> {
+) -> Fetched {
     let ai = match sources {
         AiSources::Google => {
             let mut ai: Vec<Item> = Vec::new();
             for name in GOOGLE_AI_FEEDS {
-                ai.extend(feeds.builtin(name));
+                match feeds.builtin(name) {
+                    Ok(items) => ai.extend(items),
+                    Err(reason) => log_trace(
+                        "section_feed_empty",
+                        json!({"feed": name, "attempt": 1, "reason": reason}),
+                    ),
+                }
             }
             ai
         }
         AiSources::Direct => direct_ai_items(ctx, feeds),
     };
-    let mut all = vec![("ai".to_string(), dedup(&ai))];
-    all.extend(fetch_other_feeds(feeds));
+    let mut all = fetch_other_feeds(feeds);
+    all.items.insert(0, ("ai".to_string(), dedup(&ai)));
     all
 }
 
+/// What a run read, and the sections whose feed gave nothing, with the reason.
+#[derive(Default)]
+pub struct Fetched {
+    pub items: Vec<(String, Vec<Item>)>,
+    pub down: Vec<(&'static str, String)>,
+}
+
 /// The raw feeds of every section but the AI one.
-fn fetch_other_feeds(feeds: &dyn FeedSource) -> Vec<(String, Vec<Item>)> {
-    AFTER_GUIDE.iter().map(|k| (k.to_string(), dedup(&feeds.builtin(k)))).collect()
+fn fetch_other_feeds(feeds: &dyn FeedSource) -> Fetched {
+    let mut all = Fetched::default();
+    for key in AFTER_GUIDE {
+        let items = fetch_section(key, feeds).unwrap_or_else(|reason| {
+            all.down.push((key, reason));
+            Vec::new()
+        });
+        all.items.push((key.to_string(), items));
+    }
+    all
+}
+
+/// One section's feed, fetched again when it gives nothing: these searches
+/// always have items, so an empty one is the upstream failing for a moment.
+fn fetch_section(key: &str, feeds: &dyn FeedSource) -> Result<Vec<Item>, String> {
+    let mut attempt = 1;
+    loop {
+        let reason = match feeds.builtin(key).map(|items| dedup(&items)) {
+            Ok(items) if !items.is_empty() => return Ok(items),
+            Ok(_) => "no items".to_string(),
+            Err(reason) => reason,
+        };
+        log_trace(
+            "section_feed_empty",
+            json!({"feed": key, "attempt": attempt, "reason": reason}),
+        );
+        if attempt > SECTION_FEED_RETRIES {
+            return Err(reason);
+        }
+        attempt += 1;
+        std::thread::sleep(Duration::from_secs(section_feed_retry_pause_secs()));
+    }
 }
 
 /// The sections that follow the guide's AI section.
@@ -216,8 +258,8 @@ pub fn run_deliver(
         };
 
         let t = Instant::now();
-        let all_items = match topic_list.as_deref() {
-            Some(topics) => fetch_custom_topics(topics, feeds),
+        let Fetched { items: all_items, down } = match topic_list.as_deref() {
+            Some(topics) => Fetched { items: fetch_custom_topics(topics, feeds), down: Vec::new() },
             None if guide.is_some() => fetch_other_feeds(feeds),
             None => fetch_default_feeds(sources, &ctx, feeds),
         };
@@ -239,6 +281,19 @@ pub fn run_deliver(
                 "every RSS feed returned 0 items — likely network failure or feed outage",
             );
         }
+        if has_items && !down.is_empty() {
+            let detail: Vec<String> = down.iter().map(|(k, why)| format!("{k}: {why}")).collect();
+            alert_failure(
+                &ctx,
+                "section_feed_empty",
+                &format!(
+                    "sections delivered without news, feed empty after {} attempts: {}",
+                    SECTION_FEED_RETRIES + 1,
+                    detail.join("; ")
+                ),
+            );
+        }
+        let down: Vec<&str> = down.iter().map(|(k, _)| *k).collect();
         // The guide is news on its own, so it still goes out.
         if !has_items && guide.is_none() {
             outcome = "feeds_empty";
@@ -259,11 +314,11 @@ pub fn run_deliver(
                 // already went out from inside the substage path.
                 None => match &guide {
                     Some(ai) => summarize_sections(
-                        &AFTER_GUIDE, &all_items, &ctx, date_str, cache_handle, sources,
+                        &AFTER_GUIDE, &all_items, &down, &ctx, date_str, cache_handle, sources,
                     )
                     .ok()
                     .map(|rest| format!("{}\n\n{rest}", ai.trim_end())),
-                    None => summarize_llm_sourced(&all_items, &ctx, date_str, cache_handle, sources).ok(),
+                    None => summarize_llm_sourced(&all_items, &down, &ctx, date_str, cache_handle, sources).ok(),
                 },
             };
             summarize_ms = Some(t.elapsed().as_millis() as u64);

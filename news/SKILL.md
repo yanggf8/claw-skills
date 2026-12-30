@@ -147,6 +147,8 @@ Env（去重相關）：
 - **S4** 程式端免費源 ranking：屬編輯政策非事件正確性；硬編碼 source 名單會隨付費牆變化失效 → 只保留 prompt 文字偏好。
 - **S6** 無第四條未接路徑：default / AI / custom 已對齊 P0+P1+P2（含 custom 路徑 post-dedup 後語言閘，與 AI/default 一致）。
 
+科技、重大新聞的 feed 平常一定有內容，所以抓到 0 則視為上游故障：隔 `NEWS_FEED_RETRY_PAUSE` 秒（預設 5）重抓，最多 2 次。仍是 0 則時，該區寫「新聞來源暫時抓不到，這一區今天缺漏」（不寫 `今日無相關新聞`），發告警 `section_feed_empty`；其他區照常送出，狀態仍是 `ok`。每次落空的原因記在 trace `section_feed_empty`。
+
 快取：`~/.nullclaw/.news-cache/<YYYY-MM-DD>/<variant>-<range>.txt`。AI 預設新聞分段使用 `AI_SUBSTAGE_CACHE_VARIANT` variant（值見 `crates/news/src/config.rs`，這裡不抄寫以免過期），避免重用舊版分段快取——prompt 或 cached-output 語意變更時 bump variant 即可讓當日舊快取失效。鍵為 `(date, variant, range)`。腳本啟動時會清除 7 天以前的子目錄；需要時可手動刪除。每個 AI 段與自訂主題的快取旁有 `<快取檔名>.links.json` sidecar（Google 連結 → 媒體網址），命中快取的 run 靠它讓 `protected_name_lost` 觀察照常運作；sidecar 寫不進去時整筆快取不寫（trace：`news_cache_write_skipped`），沒有 sidecar 的舊快取照常重播。注意：快取存的是**渲染後的文字**，連結格式改變後，當天先前寫下的快取仍會重播舊格式。
 
 送出長度處理：

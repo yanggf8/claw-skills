@@ -33,9 +33,9 @@ impl DirectOnly {
 }
 
 impl FeedSource for DirectOnly {
-    fn builtin(&self, name: &str) -> Vec<Item> {
+    fn builtin(&self, name: &str) -> Result<Vec<Item>, String> {
         self.asked.lock().unwrap().push(name.to_string());
-        Vec::new()
+        Ok(Vec::new())
     }
     fn topic(&self, topic: &str) -> Vec<Item> {
         self.asked.lock().unwrap().push(format!("topic:{topic}"));

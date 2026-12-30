@@ -33,7 +33,8 @@ pub struct Env {
 }
 
 /// Every knob the shadow run reads, with the value these tests run under.
-pub const KNOBS: [(&str, &str); 9] = [
+pub const KNOBS: [(&str, &str); 10] = [
+    ("NEWS_FEED_RETRY_PAUSE", "0"),
     ("NEWS_PRECHECK", "1"),
     ("NEWS_PRECHECK_DECODE_TIMEOUT", "0.5"),
     ("NEWS_PRECHECK_FETCH_TIMEOUT", "2"),

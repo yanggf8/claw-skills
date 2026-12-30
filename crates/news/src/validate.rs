@@ -18,6 +18,9 @@ use crate::trace::log_trace;
 /// a deliberate answer rather than a malformed one.
 pub const NO_NEWS_BODY: &str = "今日無相關新聞";
 pub const NO_NEWS: &str = "- 今日無相關新聞";
+/// The body of a section whose feed could not be read. Not [`NO_NEWS`]: that
+/// tells the reader there was nothing to report.
+pub const FEED_DOWN: &str = "- 新聞來源暫時抓不到，這一區今天缺漏";
 
 fn is_cjk_common(c: char) -> bool {
     ('\u{4e00}'..='\u{9fff}').contains(&c)

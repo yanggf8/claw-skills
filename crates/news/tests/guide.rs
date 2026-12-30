@@ -14,7 +14,7 @@ use support::*;
 
 struct Ours;
 impl FeedSource for Ours {
-    fn builtin(&self, _: &str) -> Vec<Item> {
+    fn builtin(&self, _: &str) -> Result<Vec<Item>, String> {
         panic!("the guide reads only the direct feeds")
     }
     fn topic(&self, _: &str) -> Vec<Item> {

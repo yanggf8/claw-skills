@@ -12,6 +12,7 @@ use crate::summarize::{
     assemble_digest, custom_topic_raw_listing, fallback_section_lines, run_custom_topic,
     summarize_default_ai_substaged_for, summarize_default_section, AiSubstageExhausted, NO_NEWS,
 };
+use crate::validate::FEED_DOWN;
 use crate::text::Item;
 use crate::theme::theme_ai_section;
 use crate::trace::log_trace;
@@ -111,7 +112,7 @@ pub fn summarize_llm(
     date_str: &str,
     cache_handle: &SharedCache,
 ) -> Result<String, AiSubstageExhausted> {
-    summarize_llm_sourced(all_items, ctx, date_str, cache_handle, AiSources::Google)
+    summarize_llm_sourced(all_items, &[], ctx, date_str, cache_handle, AiSources::Google)
 }
 
 /// The AI section's lines as delivered: everything between its header and
@@ -239,19 +240,22 @@ pub fn summarize_ai_section(
 /// substage cache variant and the precheck's treatment of their links.
 pub fn summarize_llm_sourced(
     all_items: &[(String, Vec<Item>)],
+    down: &[&str],
     ctx: &AlertContext,
     date_str: &str,
     cache_handle: &SharedCache,
     sources: AiSources,
 ) -> Result<String, AiSubstageExhausted> {
-    summarize_sections(&SECTION_KEYS, all_items, ctx, date_str, cache_handle, sources)
+    summarize_sections(&SECTION_KEYS, all_items, down, ctx, date_str, cache_handle, sources)
 }
 
 /// The digest of `keys` only: without `"ai"`, what follows an AI section that
-/// was already written elsewhere.
+/// was already written elsewhere. A section in `down` had no readable feed, and
+/// says so instead of reporting a day without news.
 pub fn summarize_sections(
     keys: &[&str],
     all_items: &[(String, Vec<Item>)],
+    down: &[&str],
     ctx: &AlertContext,
     date_str: &str,
     cache_handle: &SharedCache,
@@ -271,6 +275,8 @@ pub fn summarize_sections(
                 ctx,
                 cache_handle,
             )
+        } else if down.contains(&key) {
+            Ok(vec![FEED_DOWN.to_string()])
         } else {
             let (lines, used_fallback) = summarize_default_section(
                 key,

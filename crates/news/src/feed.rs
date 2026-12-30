@@ -126,18 +126,8 @@ pub fn bing_news_feed_url(query: &str, mkt: &str) -> String {
 /// answering rubbish yields no items — never an error the caller must handle,
 /// because one dead feed must not stop a digest built from six.
 pub fn fetch_feed(url: &str, max_items: usize, timeout: Duration) -> Vec<Item> {
-    // The error is reduced to a class immediately rather than carried, both
-    // to keep the URL out of the diagnostic and because a `ureq::Error` owns a
-    // whole response.
-    let fetched = claw_core::http::agent(timeout)
-        .get(url)
-        .set("User-Agent", USER_AGENT)
-        .call()
-        .map_err(|e| claw_core::http::error_class(&e))
-        .and_then(|r| r.into_string().map_err(|e| e.to_string()));
-
-    let body = match fetched {
-        Ok(b) => b,
+    match fetch_body(url, timeout) {
+        Ok(body) => parse_rss(&body, max_items),
         Err(class) => {
             // The URL is truncated the same way the Python truncates it. These
             // are search URLs with no credentials in them, but the habit is
@@ -145,10 +135,36 @@ pub fn fetch_feed(url: &str, max_items: usize, timeout: Duration) -> Vec<Item> {
             // can appear.
             let head: String = url.chars().take(60).collect();
             eprintln!("[WARN] fetch failed: {head}... {class}");
-            return Vec::new();
+            Vec::new()
         }
-    };
-    parse_rss(&body, max_items)
+    }
+}
+
+/// [`fetch_feed`] for a feed that always has items: none is a failure, and the
+/// error says which kind — refused, unreachable, or an answer without items.
+pub fn fetch_feed_or_reason(
+    url: &str,
+    max_items: usize,
+    timeout: Duration,
+) -> Result<Vec<Item>, String> {
+    let body = fetch_body(url, timeout)?;
+    let items = parse_rss(&body, max_items);
+    if items.is_empty() {
+        return Err(format!("no items in a {}-byte answer", body.len()));
+    }
+    Ok(items)
+}
+
+/// The error is reduced to a class immediately rather than carried, both to
+/// keep the URL out of the diagnostic and because a `ureq::Error` owns a whole
+/// response.
+fn fetch_body(url: &str, timeout: Duration) -> Result<String, String> {
+    claw_core::http::agent(timeout)
+        .get(url)
+        .set("User-Agent", USER_AGENT)
+        .call()
+        .map_err(|e| format!("{} ({})", claw_core::http::error_class(&e), e.kind()))
+        .and_then(|r| r.into_string().map_err(|e| e.to_string()))
 }
 
 /// Pull `title` / `link` / `pubDate` out of each `<item>`.
