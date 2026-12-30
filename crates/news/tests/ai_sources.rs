@@ -1295,8 +1295,7 @@ impl FeedSource for Flaky {
     }
 }
 
-fn flaky_run(env: &Env, empty: usize) -> (String, usize) {
-    guide_day(env, Some(r#"[{"url":"https://acme.example/a_b"}]"#));
+fn flaky_run(empty: usize) -> (String, usize) {
     let feeds = Flaky { empty, asked: Mutex::new(0) };
     let mut out: Vec<u8> = Vec::new();
     assert_eq!(run_deliver(&default_args(), &feeds, DATE, &google_cache(), &mut out), 0);
@@ -1307,9 +1306,10 @@ fn flaky_run(env: &Env, empty: usize) -> (String, usize) {
 #[test]
 fn a_section_feed_that_comes_back_is_fetched_again_without_an_alert() {
     let env = Env::new();
+    guide_day(&env, Some(r#"[{"url":"https://acme.example/a_b"}]"#));
     env.reply(1, TECH_REPLY);
     env.reply(2, GENERAL_REPLY);
-    let (out, asked) = flaky_run(&env, 2);
+    let (out, asked) = flaky_run(2);
     assert_eq!(asked, 3);
     assert!(out.contains("美光") && !out.contains("抓不到"), "{out}");
     assert!(alert_reasons(&env).is_empty());
@@ -1321,13 +1321,35 @@ fn a_section_feed_that_comes_back_is_fetched_again_without_an_alert() {
 #[test]
 fn a_section_feed_that_stays_empty_is_reported_not_called_a_day_without_news() {
     let env = Env::new();
+    guide_day(&env, Some(r#"[{"url":"https://acme.example/a_b"}]"#));
     env.reply(1, GENERAL_REPLY);
-    let (out, asked) = flaky_run(&env, usize::MAX);
+    let (out, asked) = flaky_run(usize::MAX);
     assert_eq!(asked, 3);
     assert!(out.contains(&format!("**💻 科技 & 半導體**\n{}\n", news::validate::FEED_DOWN)), "{out}");
     assert!(out.contains("颱風") && !out.contains("今日無相關新聞"), "{out}");
     assert_eq!(alert_reasons(&env), ["section_feed_empty"]);
     assert!(alert_details(&env)[0].contains("tech: HTTP 503"), "{:?}", alert_details(&env));
+    let tries: Vec<_> = env.traces("section_feed_empty").iter()
+        .map(|t| (t["attempt"].clone(), t["reason"].clone())).collect();
+    assert_eq!(tries, [1, 2, 3].map(|n| (n.into(), "HTTP 503".into())));
+}
+
+#[test]
+fn without_a_guide_a_section_feed_that_stays_empty_is_reported_too() {
+    let env = Env::new();
+    google_replies(&env);
+    env.reply(3, GENERAL_REPLY);
+    let (out, _) = flaky_run(usize::MAX);
+    let down = format!("**💻 科技 & 半導體**\n{}\n", news::validate::FEED_DOWN);
+    assert!(out.contains("台積電") && out.contains(&down) && out.contains("颱風"), "{out}");
+    assert_eq!(alert_reasons(&env), ["section_feed_empty"]);
+}
+
+#[test]
+fn only_a_lost_section_is_not_announced_as_undelivered_news() {
+    use news::alert::headline;
+    assert!(headline("section_feed_empty").contains("部分新聞來源抓不到"));
+    assert!(headline("all_feeds_empty").contains("新聞無法送出"));
 }
 
 #[test]

@@ -287,7 +287,7 @@ pub fn run_deliver(
                 &ctx,
                 "section_feed_empty",
                 &format!(
-                    "sections delivered without news, feed empty after {} attempts: {}",
+                    "section feeds empty after {} attempts: {}",
                     SECTION_FEED_RETRIES + 1,
                     detail.join("; ")
                 ),

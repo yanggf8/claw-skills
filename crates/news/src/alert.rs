@@ -109,6 +109,15 @@ pub fn recent_failure_count(reason: &str, account: &str, days: i64) -> usize {
     count
 }
 
+/// The alert's first line. An empty section feed costs one section, so it must
+/// not announce that the news could not be sent.
+pub fn headline(reason: &str) -> &'static str {
+    match reason {
+        "section_feed_empty" => "⚠️ 部分新聞來源抓不到，其餘照常處理",
+        _ => "⚠️ 新聞無法送出",
+    }
+}
+
 /// Never raises, by construction: every step is best effort.
 ///
 /// A silent context writes one `news_alert_silenced` trace event
@@ -178,7 +187,8 @@ pub fn alert_failure(ctx: &AlertContext, reason: &str, detail: &str) {
         return;
     };
     let msg = format!(
-        "⚠️ 新聞無法送出 — {ts}\n原因：{reason}\n細節：{clipped}\njob_id: {job}",
+        "{head} — {ts}\n原因：{reason}\n細節：{clipped}\njob_id: {job}",
+        head = headline(reason),
         clipped = detail.chars().take(500).collect::<String>(),
         job = ctx.job_id,
     );

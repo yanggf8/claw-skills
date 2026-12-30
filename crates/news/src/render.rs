@@ -501,14 +501,17 @@ pub fn trim_links_to_limit(text: &str, limit: usize) -> String {
     trim_lines_to_limit(&strip_links_keep_spacing(text), limit)
 }
 
-/// Drop whole bullets from the bottom up until the text fits.
+/// Drop whole bullets from the bottom up until the text fits. The line saying a
+/// section's source is down stays: without it the section reads as empty.
 pub fn trim_lines_to_limit(text: &str, limit: usize) -> String {
     if chars(text) <= limit {
         return text.to_string();
     }
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
     for idx in (0..lines.len()).rev() {
-        if !lines[idx].trim_start().starts_with('-') {
+        if !lines[idx].trim_start().starts_with('-')
+            || lines[idx].trim() == crate::validate::FEED_DOWN
+        {
             continue;
         }
         // Take any paywall continuation with the bullet, so a pair is never

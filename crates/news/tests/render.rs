@@ -591,3 +591,12 @@ fn own_headline_leaves_other_languages_and_tag_soup_to_the_model() {
         assert_eq!(own_headline(source), None, "{source}");
     }
 }
+
+#[test]
+fn trimming_keeps_the_line_that_says_a_source_is_down() {
+    use news::validate::FEED_DOWN;
+    let text = format!("- {}\n- 短\n\n**🌏 重大新聞**\n{FEED_DOWN}", "長".repeat(200));
+    let out = trim_lines_to_limit(&text, 100);
+    assert!(out.ends_with(&format!("**🌏 重大新聞**\n{FEED_DOWN}")), "{out}");
+    assert!(!out.contains('長') && !out.contains('短'), "{out}");
+}
