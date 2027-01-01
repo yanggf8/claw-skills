@@ -10,7 +10,7 @@ fn row(mode: &str, date: &str, answered: bool, tickers: i64) -> serde_json::Valu
         "mode": mode,
         "business_date": date,
         "primary": {"answered": answered, "model": "MiniMax-M3", "tickers": tickers},
-        "backup": {"answered": true, "model": "GLM-5.1", "tickers": tickers},
+        "backup": {"answered": true, "model": "GLM-5.4", "tickers": tickers},
         "requested": 5
     })
 }

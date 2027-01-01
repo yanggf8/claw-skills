@@ -48,11 +48,11 @@ Update via agent:
   "primary_provider": "anthropic-custom:minimax",
   "primary_model": "MiniMax-M3",
   "backup_provider": "glm-direct",
-  "backup_model": "GLM-5.1"
+  "backup_model": "GLM-5.4"
 }
 ```
 
-If `backup_model` returns 429 (overload), the script automatically retries with `glm-4-flash` before giving up.
+GLM is called with reasoning effort `low`. If it returns 429 (overload), the script asks the same model once more after 5 seconds before giving up.
 
 ## Market time
 
@@ -94,7 +94,7 @@ line to `~/.nullclaw/skills/cct2/journal/models.jsonl`:
 ```json
 {"business_date":"2026-08-27","mode":"eod","made_at":"16:10 EDT","requested":5,
  "primary":{"model":"MiniMax-M3","answered":true,"tickers":5},
- "backup":{"model":"GLM-5.1","answered":true,"tickers":5}}
+ "backup":{"model":"GLM-5.4","answered":true,"tickers":5}}
 ```
 
 A model can fail without the run failing: when one returns nothing the report

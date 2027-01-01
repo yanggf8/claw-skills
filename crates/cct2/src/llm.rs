@@ -8,7 +8,7 @@ use crate::json::extract;
 /// 2026-06-30 against the same symptom. A host with no `config.json` falls back
 /// to this constant, so it tracks the config rather than lagging behind it.
 pub const DEFAULT_PRIMARY_MODEL: &str = "MiniMax-M3";
-pub const DEFAULT_BACKUP_MODEL: &str = "GLM-5.1";
+pub const DEFAULT_BACKUP_MODEL: &str = "GLM-5.4";
 /// Both providers stream; a long reasoning pass legitimately takes minutes.
 const LLM_TIMEOUT_S: u64 = 120;
 
@@ -34,8 +34,12 @@ pub struct Endpoint {
 
 pub const MINIMAX_BASE: &str = "https://api.minimax.io/anthropic";
 pub const BIGMODEL_BASE: &str = "https://open.bigmodel.cn/api/anthropic";
-/// Free tier, tried once when the configured model answers 429.
-const OVERLOAD_FALLBACK_MODEL: &str = "glm-4-flash";
+/// Sent to BigModel as `output_config.effort`. Without it GLM-5.4 runs at `max`:
+/// the endpoint takes no tier from a thinking budget
+/// (docs.bigmodel.cn/cn/coding-plan/latest-model).
+const BIGMODEL_EFFORT: &str = "low";
+/// Pause before the one retry after BigModel answers 429 (overload).
+const OVERLOAD_RETRY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn log(msg: &str) {
     eprintln!("[cct2] {msg}");
@@ -165,12 +169,26 @@ pub fn endpoints(primary_model: &str, backup_model: &str) -> (Option<Endpoint>, 
 /// the model stops early.
 const MAX_TOKENS: u32 = 4096;
 
-fn post_once(ep: &Endpoint, model: &str, prompt: &str) -> Result<serde_json::Value, u16> {
-    let body = serde_json::json!({
-        "model": model,
+/// The messages-API body. Only BigModel gets an effort: MiniMax has its own
+/// thinking behaviour and was never measured with the field.
+pub fn request_body(ep: &Endpoint, prompt: &str) -> serde_json::Value {
+    let mut body = serde_json::json!({
+        "model": ep.model,
         "max_tokens": MAX_TOKENS,
         "messages": [{"role": "user", "content": prompt}],
     });
+    if is_bigmodel(ep) {
+        body["output_config"] = serde_json::json!({"effort": BIGMODEL_EFFORT});
+    }
+    body
+}
+
+fn is_bigmodel(ep: &Endpoint) -> bool {
+    ep.base_url.contains("bigmodel")
+}
+
+fn post_once(ep: &Endpoint, prompt: &str) -> Result<serde_json::Value, u16> {
+    let body = request_body(ep, prompt);
     let resp = claw_core::http::agent(std::time::Duration::from_secs(LLM_TIMEOUT_S))
         .post(&format!("{}/v1/messages", ep.base_url))
         .set("x-api-key", &ep.api_key)
@@ -211,11 +229,10 @@ pub fn anthropic_text(payload: &serde_json::Value) -> Option<String> {
 
 /// One model's answer, or None with the reason on stderr.
 ///
-/// A 429 retries once on the free tier — BigModel's overload response. MiniMax
-/// has no such tier, and asking it for `glm-4-flash` would be nonsense, so the
-/// retry is scoped to the endpoint that offers it.
+/// A 429 from BigModel is its overload response, so it is asked once more, same
+/// model, after a pause. MiniMax's 429 is a spent quota; a retry would not help.
 pub fn ask(ep: &Endpoint, label: &str, prompt: &str) -> Option<serde_json::Value> {
-    match post_once(ep, &ep.model, prompt) {
+    match post_once(ep, prompt) {
         Ok(v) => {
             let text = anthropic_text(&v);
             if text.is_none() {
@@ -242,14 +259,13 @@ pub fn ask(ep: &Endpoint, label: &str, prompt: &str) -> Option<serde_json::Value
             }
             parsed
         }
-        Err(429) if ep.base_url.contains("bigmodel") && ep.model != OVERLOAD_FALLBACK_MODEL => {
-            log(&format!(
-                "WARN {label} 429 (overload), retrying with {OVERLOAD_FALLBACK_MODEL}"
-            ));
-            match post_once(ep, OVERLOAD_FALLBACK_MODEL, prompt) {
+        Err(429) if is_bigmodel(ep) => {
+            log(&format!("WARN {label} 429 (overload), retrying once"));
+            std::thread::sleep(OVERLOAD_RETRY_WAIT);
+            match post_once(ep, prompt) {
                 Ok(v) => extract(&anthropic_text(&v)?),
                 Err(c) => {
-                    log(&format!("WARN {label} fallback failed: {c}"));
+                    log(&format!("WARN {label} retry failed: {c}"));
                     None
                 }
             }

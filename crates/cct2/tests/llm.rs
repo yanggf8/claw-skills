@@ -3,7 +3,7 @@
 //! These pin the three faults the port found, each of which was invisible
 //! because another one hid it.
 
-use cct2::llm::anthropic_text;
+use cct2::llm::{anthropic_text, request_body, Endpoint, BIGMODEL_BASE, DEFAULT_BACKUP_MODEL, DEFAULT_PRIMARY_MODEL, MINIMAX_BASE};
 
 #[test]
 fn a_thinking_block_before_the_answer_does_not_hide_it() {
@@ -57,4 +57,18 @@ fn an_empty_content_array_yields_nothing() {
 fn the_reply_text_is_trimmed() {
     let reply = serde_json::json!({"content": [{"type": "text", "text": "  {\"a\":1}\n"}]});
     assert_eq!(anthropic_text(&reply).as_deref(), Some("{\"a\":1}"));
+}
+
+#[test]
+fn only_bigmodel_is_sent_a_reasoning_effort() {
+    let ep = |base: &str, model: &str| Endpoint {
+        base_url: base.into(),
+        api_key: "k".into(),
+        model: model.into(),
+    };
+    let glm = request_body(&ep(BIGMODEL_BASE, DEFAULT_BACKUP_MODEL), "hi");
+    assert_eq!(glm["model"], "GLM-5.4");
+    assert_eq!(glm["output_config"]["effort"], "low");
+    let minimax = request_body(&ep(MINIMAX_BASE, DEFAULT_PRIMARY_MODEL), "hi");
+    assert!(minimax.get("output_config").is_none(), "{minimax}");
 }

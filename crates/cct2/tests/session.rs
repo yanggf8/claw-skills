@@ -303,7 +303,7 @@ fn run_models(mode: &str, primary_answered: bool, primary_tickers: usize) -> Run
             tickers: primary_tickers,
         },
         backup: ModelUse {
-            model: "GLM-5.1".into(),
+            model: "GLM-5.4".into(),
             answered: true,
             tickers: 5,
         },
